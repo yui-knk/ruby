@@ -94,6 +94,74 @@ class TestParse3 < Test::Unit::TestCase
     end
   end
 
+  def test_nested_control_flow_keyword_locations
+    ["for x in [1]\n  1.times do\n  end\nend",
+     'for x in [1] do; 1.times do; end; end',
+     'for x in ["do", "in", "end"]; x; end',
+     'for (a, b), c in xs; for d in ys do; end; end',
+     'if a; if b then c end; end',
+     'if a; b; elsif c; if d then e end; else; f; end',
+     "if a\nthen b\nend",
+     'unless a; if b then c end; end',
+     'while a; f do; end; end',
+     'until a do; f do; end; end',
+     'f do; end while a',
+     'begin; f do; end; end until a',
+     'a ? (b ? c : d) : (e ? f : g)',
+     'case a; when b; if c then d end; when e then f; end',
+     'case a; in [b]; if c then d end; else; e; end',
+     'class A; def f(x = (1 < 2)); end; end',
+     'class A < B; class C < D; end; end',
+     'module A; class << self; def f = -> {}; end; end',
+     'begin; f; rescue E; g => x; if h then i end; end',
+     'begin; f; rescue E => e then g; else; h; ensure; i; end',
+     'f rescue (g rescue h)',
+     'BEGIN { "BEGIN" }; END { "END" }'].each do |source|
+      assert_same_tree(source)
+    end
+  end
+
+  def test_elsif_does_not_inherit_another_branchs_then_location
+    source = 'if a then b; elsif c; if d then e end; else; f; end'
+    # Prism currently retains the preceding branch's "then" for this elsif.
+    locations = dump('parse3.y', ['-e', source]).scan(/then_keyword_loc: (.*)/).flatten
+    assert_equal ['(1,5)-(1,9) = "then"', 'nil', '(1,27)-(1,31) = "then"'], locations
+  end
+
+  def test_nested_operator_and_delimiter_locations
+    ['foo(*bar(*baz))', 'foo(**bar(**baz))',
+     'obj[(a = 1)] = [b = 2]', 'a, (b, *c), = xs',
+     'foo { |(a, *b), c = ->(d) { d }; local| a }',
+     'foo { |a = "|"; local| a }',
+     'def f(a = (b = 1), **nil); end',
+     'def (foo(bar)).baz(x = 1) = x',
+     '->(a = -> {}) { a }', '->(a = proc do; end) do; a; end',
+     'not foo(bar())', 'not(foo(bar()))', 'not()',
+     'defined?(foo(bar()))', 'defined? foo(bar())',
+     '(a..b)..(c..d)', 'A::B::C',
+     'case xs; in [{a: [b, *c], **d}, *e]; end',
+     'case xs; in [*, {a: [b, *c]}, *]; end',
+     'case xs; in [{a:},]; end', 'case xs; in [a, b]; end',
+     'case xs; in {a: {b:, **c}}; end',
+     'case xs; in {a: [b, *c], **}; end',
+     'case xs; in A(a: {b:}, **nil); end',
+     'xs => [a, {b:}, *c]', 'xs in {a: {b:}}',
+     '"#{foo({a: "}"})}"', '"#$global"',
+     "foo(\n[1,\n2],\n{a: 3}\n)",
+     "case xs; in [a,\nb,\n]; end"].each do |source|
+      assert_same_tree(source)
+    end
+  end
+
+  def test_statement_terminator_metadata
+    ['()', '(;)', '(;;)', '(a)', '(;a)', '(a;)', '(;a;)',
+     '(a;b)', '(foo(";"))', 'foo { ";" }', ';a',
+     "(\na\n)", "(\n;a\n;)", "(a\n;)", "a\n;b",
+     'a; (;b;); c', '(foo { a; })'].each do |source|
+      assert_same_tree(source)
+    end
+  end
+
   def test_file_and_stdin
     source = "a = 1\na + 2\n"
     assert_equal(dump('prism', ['-'], source), dump('parse3.y', ['-'], source))
