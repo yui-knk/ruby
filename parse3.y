@@ -1826,14 +1826,13 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %token <num>  tREGEXP_END
 %token <num>  tDUMNY_END     "dummy end"
 
-%type <id> relop
 %type <node> singleton singleton_expr strings string string1 xstring regexp
 %type <node> string_contents xstring_contents regexp_contents string_content
 %type <node> words symbols qwords qsymbols word
 %type <list> symbol_list word_list qword_list qsym_list
 %type <node> literal numeric simple_numeric ssym dsym symbol cpath
-%type <ctxt> k_def
 %type <def> defn_head defs_head
+%type <ctxt> k_def
 %type <value> allow_exits
 %type <node> top_stmts top_stmt begin_block endless_arg endless_command
 %type <node> bodystmt stmts stmt_or_begin stmt expr arg ternary primary
@@ -1864,12 +1863,11 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> assoc backref string_dvar
 %type <value> for_var
 %type <node> block_param opt_block_param_def block_param_def opt_block_param
-%type <id> bvar
 %type <list> bv_decls opt_bv_decl
+%type <id> bvar
 %type <node> lambda brace_body do_body
 %type <node> lambda_body
-%type <node> f_larglist f_largs
-%type <node> largs_tail
+%type <node> f_larglist f_largs largs_tail
 %type <node> brace_block cmd_brace_block do_block lhs fitem
 %type <value> none
 %type <list> mlhs_head
@@ -1885,17 +1883,15 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> p_rest
 %type <node> p_value p_primitive p_variable p_var_ref p_expr_ref p_const
 %type <list> p_kwargs p_kwarg p_kw
-%type <id> keyword_variable user_variable sym operation2 operation3
-%type <id> cname fname op f_norm_arg f_bad_arg
+%type <id>   keyword_variable user_variable sym operation2 operation3
+%type <id>   cname fname op f_norm_arg f_bad_arg
 %type <node> f_rest_arg f_block_arg opt_comma
 %type <node> f_kwrest
-%type <id> f_label f_arg_asgn call_op call_op2 reswords  dot_or_colon
-%type <node> p_kwrest p_any_kwrest
-%type <node> p_kwnorest
+%type <id>   f_label f_arg_asgn call_op call_op2 reswords relop dot_or_colon
+%type <node> p_kwrest p_kwnorest p_any_kwrest
 %type <value> p_kw_label
-%type <node> f_no_kwarg args_forward excessed_comma
-%type <node> f_any_kwrest
-%type <id> nonlocal_var def_name
+%type <node> f_no_kwarg f_any_kwrest args_forward excessed_comma
+%type <id>   nonlocal_var def_name
 %type <ctxt> lex_ctxt begin_defined k_class k_module k_END k_rescue k_ensure after_rescue
 %type <ctxt> p_in_kwarg p_alt_begin
 %type <tbl>  p_lparen p_lbracket p_pktbl p_pvtbl
