@@ -99,7 +99,7 @@ static const YYLTYPE NULL_LOC = {0};
 struct parse3_data;
 struct def_head;
 struct lex_context;
-enum p3_value_kind { P3_ABSENT, P3_FALSE_VALUE, P3_NODE, P3_TEXT, P3_IDENTIFIER, P3_NUMBER, P3_SEQUENCE };
+enum p3_value_kind { P3_ABSENT, P3_FALSE_VALUE, P3_NODE, P3_TEXT, P3_NUMBER, P3_SEQUENCE };
 struct p3_token {
     const char *bytes;
     size_t length;
@@ -117,7 +117,6 @@ typedef struct {
         pm_node_t *node;
         struct p3_token *token;
         struct p3_sequence *sequence;
-        ID id;
         int number;
     };
 } p3_value_t;
@@ -150,9 +149,6 @@ static inline bool p3_none_p(p3_value_t v) { return v.kind == P3_ABSENT; }
 static inline bool p3_false_p(p3_value_t v) { return v.kind == P3_FALSE_VALUE; }
 static inline bool p3_sequence_p(p3_value_t v) { return v.kind == P3_SEQUENCE; }
 static inline bool p3_text_p(p3_value_t v) { return v.kind == P3_TEXT; }
-static inline bool p3_id_p(p3_value_t v) { return v.kind == P3_IDENTIFIER; }
-static inline p3_value_t p3_id(ID id) { return (p3_value_t){.kind = P3_IDENTIFIER, .id = id}; }
-static inline ID p3_id_get(p3_value_t v) { return v.id; }
 static inline p3_value_t p3_number(int n) { return (p3_value_t){.kind = P3_NUMBER, .number = n}; }
 static inline int p3_number_get(p3_value_t v) { return v.number; }
 static inline long p3_sequence_size(p3_value_t v) { return v.kind != P3_SEQUENCE ? 0 : v.sequence->nodes_only ? v.sequence->nodes.size : v.sequence->size; }
@@ -166,15 +162,13 @@ static inline p3_value_t p3_sequence_at(p3_value_t v, long i) {
 }
 static inline const char * p3_text_ptr(p3_value_t);
 static inline long p3_text_size(p3_value_t);
-static inline p3_value_t p3_id_text(p3_value_t v) { return v; }
 static inline p3_value_t p3_from_node(pm_node_t *n) { return n ? (p3_value_t){.kind=P3_NODE, .node=n} : P3_NONE; }
 static inline p3_value_t p3_from_token(struct p3_token *t) { return t ? (p3_value_t){.kind=P3_TEXT, .token=t} : P3_NONE; }
 static inline p3_value_t p3_from_sequence(struct p3_sequence *l) { return l ? (p3_value_t){.kind=P3_SEQUENCE, .sequence=l} : P3_NONE; }
 static inline pm_node_t *p3_to_node(p3_value_t v) { RUBY_ASSERT(v.kind==P3_NODE || v.kind==P3_ABSENT); return v.kind==P3_NODE ? v.node : NULL; }
-static inline struct p3_token *p3_to_token(p3_value_t v) { RUBY_ASSERT(v.kind==P3_TEXT || v.kind==P3_ABSENT); return v.kind==P3_TEXT ? v.token : NULL; }
 static inline struct p3_sequence *p3_to_sequence(p3_value_t v) { RUBY_ASSERT(v.kind==P3_SEQUENCE || v.kind==P3_ABSENT); return v.kind==P3_SEQUENCE ? v.sequence : NULL; }
 static inline p3_value_t p3_identity(p3_value_t v) { return v; }
-#define p3_semantic(v) _Generic((v), pm_node_t *: p3_from_node, struct p3_sequence *: p3_from_sequence, struct p3_token *: p3_from_token, p3_value_t: p3_identity)(v)
+#define p3_semantic(v) _Generic((v), pm_node_t *: p3_from_node, struct p3_sequence *: p3_from_sequence, p3_value_t: p3_identity)(v)
 
 static p3_value_t p3_sequence_push(struct parser_params *p, p3_value_t value, p3_value_t item);
 static p3_value_t p3_sequence_unshift(struct parser_params *p, p3_value_t list, p3_value_t item);
@@ -206,12 +200,17 @@ static void parse3_printf(struct parser_params *p, const char *fmt, ...);
 static VALUE parse3_backref_error(struct parser_params *p, pm_node_t *node);
 static void p3_print_semantic(struct parser_params *p, p3_value_t value);
 
+static pm_node_t *new_required_arg(struct parser_params *p, ID id, const YYLTYPE *location);
+static pm_node_t *new_block_local(struct parser_params *p, ID id, const YYLTYPE *location);
+static pm_node_t *new_label(struct parser_params *p, ID id, const YYLTYPE *location);
+static pm_node_t *new_pinned_variable(struct parser_params *p, ID id, const YYLTYPE *location,
+    const YYLTYPE *operator, const YYLTYPE *name_location);
 static pm_node_t *
-assignable(struct parser_params *p, struct p3_token *token, const YYLTYPE *location);
+assignable(struct parser_params *p, ID id, const YYLTYPE *location);
 static pm_node_t *
-gettable(struct parser_params *p, struct p3_token *token, const YYLTYPE *location);
+gettable(struct parser_params *p, ID id, const YYLTYPE *location);
 static pm_node_t *
-new_vcall(struct parser_params *p, struct p3_token *token, const YYLTYPE *location);
+new_vcall(struct parser_params *p, ID id, const YYLTYPE *location);
 static pm_node_t *p3_new_statements(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *block_append(struct parser_params *p, pm_node_t *statements, pm_node_t *statement,
     const YYLTYPE *location, bool preceding_semicolon);
@@ -230,7 +229,7 @@ static pm_node_t *
 new_bodystmt(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_value, pm_node_t *otherwise_value,
              pm_node_t *ensure, const YYLTYPE *location, const YYLTYPE *else_keyword);
 static pm_node_t *
-new_fcall(struct parser_params *p, struct p3_token *name_value, const YYLTYPE *location);
+new_fcall(struct parser_params *p, ID name_value, const YYLTYPE *location);
 static pm_node_t *
 method_add_arg(struct parser_params *p, pm_node_t *call, struct p3_sequence *arguments_value, const YYLTYPE *location);
 static void void_expr(struct parser_params *p, pm_node_t *node);
@@ -248,12 +247,14 @@ node_assign(struct parser_params *p, p3_value_t lhs, p3_value_t rhs, enum rb_par
 enum p3_const_ref_kind { P3_CONST_PATH_FIELD, P3_CONST_PATH_REF, P3_CONST_REF, P3_TOP_CONST_FIELD, P3_TOP_CONST_REF };
 static pm_node_t *const_decl(struct parser_params *p, pm_node_t *node, const YYLTYPE *location);
 static pm_node_t *
-new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *parent, struct p3_token *name,
-              const YYLTYPE *location, const YYLTYPE *delimiter);
+new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *parent, ID name,
+              const YYLTYPE *location, const YYLTYPE *delimiter, const YYLTYPE *name_location);
 static pm_node_t *
-new_call(struct parser_params *p, pm_node_t *receiver, struct p3_token *operator, struct p3_token *name, struct p3_sequence *arguments, const YYLTYPE *location);
+new_call(struct parser_params *p, pm_node_t *receiver, ID operator, ID name, struct p3_sequence *arguments,
+    const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location);
 static pm_node_t *
-new_field(struct parser_params *p, pm_node_t *receiver_value, struct p3_token *operator, struct p3_token *name_value, const YYLTYPE *location);
+new_field(struct parser_params *p, pm_node_t *receiver_value, ID operator, ID name_value,
+    const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location);
 enum p3_aref_kind { P3_AREF, P3_AREF_FIELD };
 static pm_node_t *
 new_aref(struct parser_params *p, enum p3_aref_kind kind, pm_node_t *receiver, struct p3_sequence *arguments,
@@ -301,7 +302,7 @@ enum p3_string_literal_kind { P3_DYNA_SYMBOL, P3_REGEXP_LITERAL, P3_STRING_LITER
 static pm_node_t *
 new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, p3_value_t options_value, const YYLTYPE *location);
 static pm_node_t *
-new_symbol(struct parser_params *p, p3_value_t name_value, const YYLTYPE *location, const YYLTYPE *opening);
+new_symbol(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *name_location);
 static pm_node_t *
 literal_concat(struct parser_params *p, pm_node_t *left, pm_node_t *right, const YYLTYPE *location);
 static pm_node_t *
@@ -348,17 +349,21 @@ new_zsuper(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *
 new_defined(struct parser_params *p, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *keyword,
             const YYLTYPE *opening, const YYLTYPE *closing);
-static pm_node_t *new_opt_arg(struct parser_params *p, struct p3_token *name, pm_node_t *value, const YYLTYPE *operator, const YYLTYPE *location);
-static pm_node_t *new_kw_arg(struct parser_params *p, struct p3_token *name, pm_node_t *value, const YYLTYPE *location);
+static pm_node_t *new_opt_arg(struct parser_params *p, ID name, pm_node_t *value,
+    const YYLTYPE *operator, const YYLTYPE *location, const YYLTYPE *name_location);
+static pm_node_t *new_kw_arg(struct parser_params *p, ID name, pm_node_t *value,
+    const YYLTYPE *location, const YYLTYPE *name_location);
 static pm_node_t *new_args_tail(struct parser_params *p, struct p3_sequence *keywords, pm_node_t *kwrest, pm_node_t *block, const YYLTYPE *location);
 static pm_node_t *new_args(struct parser_params *, struct p3_sequence *, struct p3_sequence *, pm_node_t *, struct p3_sequence *, pm_node_t *, const YYLTYPE *);
 static pm_node_t *
-new_rest_arg(struct parser_params *p, struct p3_token *name_value, const YYLTYPE *location, const YYLTYPE *operator);
+new_rest_arg(struct parser_params *p, ID name_value,
+    const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
 static pm_node_t *
-new_kwrest_arg(struct parser_params *p, struct p3_token *name_value, const YYLTYPE *location, const YYLTYPE *operator);
+new_kwrest_arg(struct parser_params *p, ID name_value,
+    const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
 static pm_node_t *
-new_block_arg(struct parser_params *p, p3_value_t name_value, const YYLTYPE *location, const YYLTYPE *operator,
-              const YYLTYPE *keyword);
+new_block_arg(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *operator,
+              const YYLTYPE *name_location);
 static pm_node_t *
 new_implicit_rest(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *
@@ -371,8 +376,8 @@ static pm_node_t *
 new_lambda(struct parser_params *p, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location,
            const YYLTYPE *operator);
 enum p3_def_kind { P3_DEF, P3_DEFS };
-static struct def_head *new_def_head(struct parser_params *p, pm_node_t *receiver, struct p3_token *operator,
-    struct p3_token *name, struct lex_context ctxt, const YYLTYPE *keyword);
+static struct def_head *new_def_head(struct parser_params *p, pm_node_t *receiver,
+    ID name, struct lex_context ctxt, const YYLTYPE *keyword, const YYLTYPE *operator_location, const YYLTYPE *name_location);
 static pm_node_t *new_defn(struct parser_params *p, struct def_head *head, pm_node_t *parameters, pm_node_t *body,
     bool endless, const YYLTYPE *location, const YYLTYPE *ending);
 static pm_node_t *
@@ -394,8 +399,8 @@ static pm_node_t *
 new_alias(struct parser_params *p, pm_node_t *new_name, pm_node_t *old_name, const YYLTYPE *location,
           const YYLTYPE *keyword);
 static pm_node_t *
-new_valias(struct parser_params *p, struct p3_token *new_name, p3_value_t old_name, const YYLTYPE *location,
-           const YYLTYPE *keyword);
+new_valias(struct parser_params *p, ID new_name, pm_node_t *old_name, const YYLTYPE *location,
+           const YYLTYPE *keyword, const YYLTYPE *name_location);
 static pm_node_t *
 new_undef(struct parser_params *p, struct p3_sequence *names, const YYLTYPE *location, const YYLTYPE *keyword);
 static pm_node_t *
@@ -432,7 +437,8 @@ static pm_node_t *
 new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *elements, pm_node_t *rest_value,
            const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *
-new_op_assign(struct parser_params *p, pm_node_t *lhs, struct p3_token *operator_value, pm_node_t *rhs, enum rb_parser_shareability shareability, const YYLTYPE *location);
+new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_node_t *rhs, enum rb_parser_shareability shareability,
+    const YYLTYPE *location, const YYLTYPE *operator_location);
 static p3_value_t p3_values(struct parser_params *p, size_t count, ...);
 static p3_value_t parse3_scan(struct parser_params *p, int kind, p3_value_t raw);
 static void parse3_heredoc_start(struct parser_params *p, rb_strterm_heredoc_t *here);
@@ -559,9 +565,9 @@ struct lex_context {
 struct p3_context { struct lex_context context; struct p3_context *previous; };
 struct def_head {
     pm_node_t *receiver;
-    struct p3_token *name, *operator;
+    ID name;
     struct lex_context ctxt;
-    YYLTYPE keyword_loc;
+    YYLTYPE keyword_loc, operator_loc, name_loc;
 };
 
 
@@ -1707,7 +1713,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %define parse.error verbose
 %printer {
     p3_print_semantic(p, p3_semantic($$));
-} <node> <token> <list> <value>
+} <node> <list> <value>
 %printer {
     parse3_printf(p, "%"PRIsVALUE, rb_id2str($$));
 } <id>
@@ -1734,7 +1740,6 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
         union {
             pm_node_t *node;
             struct def_head *def;
-            struct p3_token *token;
             struct p3_sequence *list;
             p3_value_t value;
         };
@@ -1752,7 +1757,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     };
 }
 
-%token <token>
+%token <id>
         keyword_class        "'class'"
         keyword_module       "'module'"
         keyword_def          "'def'"
@@ -1803,13 +1808,13 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
         keyword__FILE__      "'__FILE__'"
         keyword__ENCODING__  "'__ENCODING__'"
 
-%token <token>   tIDENTIFIER    "local variable or method"
-%token <token>   tFID           "method"
-%token <token>   tGVAR          "global variable"
-%token <token>   tIVAR          "instance variable"
-%token <token>   tCONSTANT      "constant"
-%token <token>   tCVAR          "class variable"
-%token <token>   tLABEL         "label"
+%token <id>   tIDENTIFIER    "local variable or method"
+%token <id>   tFID           "method"
+%token <id>   tGVAR          "global variable"
+%token <id>   tIVAR          "instance variable"
+%token <id>   tCONSTANT      "constant"
+%token <id>   tCVAR          "class variable"
+%token <id>   tLABEL         "label"
 %token <node> tINTEGER       "integer literal"
 %token <node> tFLOAT         "float literal"
 %token <node> tRATIONAL      "rational literal"
@@ -1818,8 +1823,8 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %token <node> tNTH_REF       "numbered reference"
 %token <node> tBACK_REF      "back reference"
 %token <node> tSTRING_CONTENT "literal content"
-%token <token>  tREGEXP_END
-%token <token>  tDUMNY_END     "dummy end"
+%token <num>  tREGEXP_END
+%token <num>  tDUMNY_END     "dummy end"
 
 %type <id> relop
 %type <node> singleton singleton_expr strings string string1 xstring regexp
@@ -1827,15 +1832,14 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> words symbols qwords qsymbols word
 %type <list> symbol_list word_list qword_list qsym_list
 %type <node> literal numeric simple_numeric ssym dsym symbol cpath
-%type <token> k_def
+%type <ctxt> k_def
 %type <def> defn_head defs_head
-%type <token> block_open k_while k_until k_for
 %type <value> allow_exits
 %type <node> top_stmts top_stmt begin_block endless_arg endless_command
 %type <node> bodystmt stmts stmt_or_begin stmt expr arg ternary primary
 %type <node> command command_call command_call_value method_call
 %type <node> expr_value expr_value_do arg_value primary_value rel_expr
-%type <token> fcall
+%type <id> fcall
 %type <node> if_tail opt_else opt_rescue exc_var opt_ensure
 %type <list> case_body case_args exc_list
 %type <value> cases
@@ -1854,13 +1858,13 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <list> f_arg
 %type <value> f_arg_item
 %type <value> f_marg
-%type <token> f_rest_marg
+%type <node> f_rest_marg
 %type <list> f_margs
 %type <list> assoc_list assocs undef_list
 %type <node> assoc backref string_dvar
 %type <value> for_var
 %type <node> block_param opt_block_param_def block_param_def opt_block_param
-%type <token> do bvar
+%type <id> bvar
 %type <list> bv_decls opt_bv_decl
 %type <node> lambda brace_body do_body
 %type <node> lambda_body
@@ -1881,32 +1885,32 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> p_rest
 %type <node> p_value p_primitive p_variable p_var_ref p_expr_ref p_const
 %type <list> p_kwargs p_kwarg p_kw
-%type <token> keyword_variable user_variable sym operation2 operation3
-%type <token> cname fname op f_norm_arg f_bad_arg
+%type <id> keyword_variable user_variable sym operation2 operation3
+%type <id> cname fname op f_norm_arg f_bad_arg
 %type <node> f_rest_arg f_block_arg opt_comma
 %type <node> f_kwrest
-%type <token> f_label f_arg_asgn call_op call_op2 reswords  dot_or_colon
+%type <id> f_label f_arg_asgn call_op call_op2 reswords  dot_or_colon
 %type <node> p_kwrest p_any_kwrest
 %type <node> p_kwnorest
 %type <value> p_kw_label
 %type <node> f_no_kwarg args_forward excessed_comma
 %type <node> f_any_kwrest
-%type <token> nonlocal_var def_name
+%type <id> nonlocal_var def_name
 %type <ctxt> lex_ctxt begin_defined k_class k_module k_END k_rescue k_ensure after_rescue
 %type <ctxt> p_in_kwarg p_alt_begin
 %type <tbl>  p_lparen p_lbracket p_pktbl p_pvtbl
 %type <num>  max_numparam
 %type <value> it_id
 %token END_OF_INPUT 0	"end-of-input"
-%token <token> '.'
+%token <id> '.'
 
 /* escaped chars, should be ignored otherwise */
-%token <token> '\\'	"backslash"
+%token <id> '\\'	"backslash"
 %token tSP		"escaped space"
-%token <token> '\t' 	"escaped horizontal tab"
-%token <token> '\f'	"escaped form feed"
-%token <token> '\r'	"escaped carriage return"
-%token <token> '\13'	"escaped vertical tab"
+%token <id> '\t' 	"escaped horizontal tab"
+%token <id> '\f'	"escaped form feed"
+%token <id> '\r'	"escaped carriage return"
+%token <id> '\13'	"escaped vertical tab"
 %token tUPLUS		RUBY_TOKEN(UPLUS)  "unary+"
 %token tUMINUS		RUBY_TOKEN(UMINUS) "unary-"
 %token tPOW		RUBY_TOKEN(POW)    "**"
@@ -1928,10 +1932,10 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %token tASET		RUBY_TOKEN(ASET)   "[]="
 %token tLSHFT		RUBY_TOKEN(LSHFT)  "<<"
 %token tRSHFT		RUBY_TOKEN(RSHFT)  ">>"
-%token <token> tANDDOT	RUBY_TOKEN(ANDDOT) "&."
-%token <token> tCOLON2	RUBY_TOKEN(COLON2) "::"
+%token <id> tANDDOT	RUBY_TOKEN(ANDDOT) "&."
+%token <id> tCOLON2	RUBY_TOKEN(COLON2) "::"
 %token tCOLON3		":: at EXPR_BEG"
-%token <token> tOP_ASGN	"operator-assignment" /* +=, -=  etc. */
+%token <id> tOP_ASGN	"operator-assignment" /* +=, -=  etc. */
 %token tASSOC		"=>"
 %token tLPAREN		"("
 %token tLPAREN_ARG	"( arg"
@@ -1941,7 +1945,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %token tSTAR		"*"
 %token tDSTAR		"**arg"
 %token tAMPER		"&"
-%token <token> tLAMBDA	"->"
+%token <num> tLAMBDA	"->"
 %token tSYMBEG		"symbol literal"
 %token tSTRING_BEG	"string literal"
 %token tXSTRING_BEG	"backtick literal"
@@ -1952,7 +1956,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %token tQSYMBOLS_BEG	"verbatim symbol list"
 %token tSTRING_END	"terminator"
 %token tSTRING_DEND	"'}'"
-%token <token> tSTRING_DBEG "'#{'"
+%token <state> tSTRING_DBEG "'#{'"
 %token tSTRING_DVAR tLAMBEG tLABEL_END
 
 %token tIGNORED_NL tCOMMENT tEMBDOC_BEG tEMBDOC tEMBDOC_END
@@ -2038,7 +2042,6 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %rule opt_f_block_arg(trailing) <node>
                 : ',' f_block_arg
                     {
-                        $<id>$ = $<id>2;
                         $$ = $2;
                     /*% ripper: $:2 %*/
                     }
@@ -2077,7 +2080,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                 : f_arg_asgn f_eq value
                     {
                         p->ctxt.in_argdef = 1;
-                        $$ = new_opt_arg(p, $1, $3, &@2, &@$);
+                        $$ = new_opt_arg(p, $1, $3, &@2, &@$, &@1);
                     /*% ripper: [$:$, $:3] %*/
                     }
                 ;
@@ -2099,13 +2102,13 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                 : f_label value
                     {
                         p->ctxt.in_argdef = 1;
-                        $$ = new_kw_arg(p, $1, $value, &@$);
+                        $$ = new_kw_arg(p, $1, $value, &@$, &@1);
                     /*% ripper: [$:$, $:value] %*/
                     }
                 | f_label
                     {
                         p->ctxt.in_argdef = 1;
-                        $$ = new_kw_arg(p, $1, NULL, &@$);
+                        $$ = new_kw_arg(p, $1, NULL, &@$, &@1);
                     /*% ripper: [$:$, 0] %*/
                     }
                 ;
@@ -2140,43 +2143,43 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %rule op_asgn(rhs) <node>
                 : var_lhs tOP_ASGN lex_ctxt rhs
                     {
-                        $$ = new_op_assign(p, $var_lhs, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$);
+                        $$ = new_op_assign(p, $var_lhs, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!($:var_lhs, $:tOP_ASGN, $:rhs) %*/
                     }
                 | primary_value '['[lbracket] opt_call_args rbracket tOP_ASGN lex_ctxt rhs
                     {
                         pm_node_t *target = new_aref(p, P3_AREF_FIELD, $primary_value, $opt_call_args, &@$, &@2, &@4);
-                        $$ = new_op_assign(p, target, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$);
+                        $$ = new_op_assign(p, target, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(aref_field!($:primary_value, $:opt_call_args), $:tOP_ASGN, $:rhs) %*/
                     }
                 | primary_value call_op tIDENTIFIER tOP_ASGN lex_ctxt rhs
                     {
-                        pm_node_t *target = new_field(p, $primary_value, $call_op, $tIDENTIFIER, &@$);
-                        $$ = new_op_assign(p, target, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$);
+                        pm_node_t *target = new_field(p, $primary_value, $call_op, $tIDENTIFIER, &@$, &@call_op, &@tIDENTIFIER);
+                        $$ = new_op_assign(p, target, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(field!($:primary_value, $:call_op, $:tIDENTIFIER), $:tOP_ASGN, $:rhs) %*/
                     }
                 | primary_value call_op tCONSTANT tOP_ASGN lex_ctxt rhs
                     {
-                        pm_node_t *target = new_field(p, $primary_value, $call_op, $tCONSTANT, &@$);
-                        $$ = new_op_assign(p, target, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$);
+                        pm_node_t *target = new_field(p, $primary_value, $call_op, $tCONSTANT, &@$, &@call_op, &@tCONSTANT);
+                        $$ = new_op_assign(p, target, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(field!($:primary_value, $:call_op, $:tCONSTANT), $:tOP_ASGN, $:rhs) %*/
                     }
                 | primary_value tCOLON2 tIDENTIFIER tOP_ASGN lex_ctxt rhs
                     {
-                        pm_node_t *target = new_field(p, $primary_value, $tCOLON2, $tIDENTIFIER, &@$);
-                        $$ = new_op_assign(p, target, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$);
+                        pm_node_t *target = new_field(p, $primary_value, $tCOLON2, $tIDENTIFIER, &@$, &@tCOLON2, &@tIDENTIFIER);
+                        $$ = new_op_assign(p, target, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(field!($:primary_value, $:tCOLON2, $:tIDENTIFIER), $:tOP_ASGN, $:rhs) %*/
                     }
                 | primary_value tCOLON2 tCONSTANT tOP_ASGN lex_ctxt rhs
                     {
-                        pm_node_t *constant = new_const_ref(p, P3_CONST_PATH_FIELD, $primary_value, $tCONSTANT, &@$, &@2);
-                        $$ = new_op_assign(p, constant, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$);
+                        pm_node_t *constant = new_const_ref(p, P3_CONST_PATH_FIELD, $primary_value, $tCONSTANT, &@$, &@2, &@tCONSTANT);
+                        $$ = new_op_assign(p, constant, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(const_path_field!($:primary_value, $:tCONSTANT), $:tOP_ASGN, $:rhs) %*/
                     }
                 | tCOLON3 tCONSTANT tOP_ASGN lex_ctxt rhs
                     {
-                        pm_node_t *constant = new_const_ref(p, P3_TOP_CONST_FIELD, NULL, $tCONSTANT, &@$, &@1);
-                        $$ = new_op_assign(p, constant, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$);
+                        pm_node_t *constant = new_const_ref(p, P3_TOP_CONST_FIELD, NULL, $tCONSTANT, &@$, &@1, &@tCONSTANT);
+                        $$ = new_op_assign(p, constant, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(top_const_field!($:tCONSTANT), $:tOP_ASGN, $:rhs) %*/
                     }
                 | backref tOP_ASGN lex_ctxt rhs
@@ -2388,12 +2391,12 @@ stmt		: keyword_alias[kw] fitem[new] {
                     }
                 | keyword_alias[kw] tGVAR[new] tGVAR[old]
                     {
-                        $$ = new_valias(p, $new, p3_from_token($old), &@$, &@kw);
+                        $$ = new_valias(p, $new, gettable(p, $old, &@old), &@$, &@kw, &@new);
                     /*% ripper: var_alias!($:new, $:old) %*/
                     }
                 | keyword_alias[kw] tGVAR[new] tBACK_REF[old]
                     {
-                        $$ = new_valias(p, $new, p3_from_node($old), &@$, &@kw);
+                        $$ = new_valias(p, $new, $old, &@$, &@kw, &@new);
                     /*% ripper: var_alias!($:new, $:old) %*/
                     }
                 | keyword_alias tGVAR tNTH_REF[nth]
@@ -2551,18 +2554,18 @@ expr		: command_call
 
 def_name	: fname
                     {
-                        numparam_name(p, $<id>fname);
+                        numparam_name(p, $fname);
                         local_push(p, 0);
                         p->ctxt.in_def = 1;
                         p->ctxt.in_rescue = before_rescue;
                         p->ctxt.cant_return = 0;
-                        $<id>$ = $<id>fname;
+                        $$ = $fname;
                     }
                 ;
 
 defn_head	: k_def def_name
                     {
-                        $$ = new_def_head(p, NULL, NULL, $def_name, $<ctxt>k_def, &@k_def);
+                        $$ = new_def_head(p, NULL, $def_name, $k_def, &@k_def, NULL, &@def_name);
                     /*% ripper: $:def_name %*/
                     }
                 ;
@@ -2574,7 +2577,7 @@ defs_head	: k_def singleton dot_or_colon
                   def_name
                     {
                         SET_LEX_STATE(EXPR_ENDFN|EXPR_LABEL);
-                        $$ = new_def_head(p, $singleton, $dot_or_colon, $def_name, $<ctxt>k_def, &@k_def);
+                        $$ = new_def_head(p, $singleton, $def_name, $k_def, &@k_def, &@dot_or_colon, &@def_name);
                     /*% ripper: [$:singleton, $:dot_or_colon, $:def_name] %*/
                     }
                 ;
@@ -2608,7 +2611,7 @@ command_call_value	: value_expr(command_call)
 block_command	: block_call
                 | block_call call_op2 operation2 command_args
                     {
-                        pm_node_t *call2 = new_call(p, $1, $2, $3, NULL, &@$);
+                        pm_node_t *call2 = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3);
                         $$ = method_add_arg(p, call2, $4, &@$);
                     /*% ripper: method_add_arg!(call!($:1, $:2, $:3), $:4) %*/
                     }
@@ -2630,40 +2633,40 @@ fcall		: operation
 
 command		: fcall command_args       %prec tLOWEST
                     {
-                        $$ = new_call(p, NULL, NULL, $1, $2, &@$);
+                        $$ = new_call(p, NULL, 0, $1, $2, &@$, NULL, &@1);
                     /*% ripper: command!($:1, $:2) %*/
                     }
                 | fcall command_args cmd_brace_block
                     {
-                        pm_node_t *call = new_call(p, NULL, NULL, $1, $2, &@$);
+                        pm_node_t *call = new_call(p, NULL, 0, $1, $2, &@$, NULL, &@1);
                         $$ = method_add_block(p, call, $3, &@$);
                     /*% ripper: method_add_block!(command!($:1, $:2), $:3) %*/
                     }
                 | primary_value call_op operation2 command_args	%prec tLOWEST
                     {
-                        $$ = new_call(p, $1, $2, $3, $4, &@$);
+                        $$ = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
                     /*% ripper: command_call!($:1, $:2, $:3, $:4) %*/
                     }
                 | primary_value call_op operation2 command_args cmd_brace_block
                     {
-                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$);
+                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
                         $$ = method_add_block(p, call, $5, &@$);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | primary_value tCOLON2 operation2 command_args	%prec tLOWEST
                     {
-                        $$ = new_call(p, $1, $2, $3, $4, &@$);
+                        $$ = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
                     /*% ripper: command_call!($:1, $:2, $:3, $:4) %*/
                     }
                 | primary_value tCOLON2 operation2 command_args cmd_brace_block
                     {
-                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$);
+                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
                         $$ = method_add_block(p, call, $5, &@$);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | primary_value tCOLON2 tCONSTANT '{' brace_body '}'
                     {
-                        pm_node_t *call = new_call(p, $1, $2, $3, NULL, &@$);
+                        pm_node_t *call = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3);
                         $$ = method_add_block(p, call, p3_to_node(parse3_embrace(p, p3_from_node($5), @4, @6)), &@$);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, Qnil), $:5) %*/
                     }
@@ -2817,25 +2820,25 @@ mlhs_node	: user_or_keyword_variable
                     }
                 | primary_value call_op ident_or_const
                     {
-                        anddot_multiple_assignment_check(p, &@2, $<id>2);
-                        $$ = new_field(p, $1, $2, $3, &@$);
+                        anddot_multiple_assignment_check(p, &@2, $2);
+                        $$ = new_field(p, $1, $2, $3, &@$, &@2, &@3);
                     /*% ripper: field!($:1, $:2, $:3) %*/
                     }
                 | primary_value tCOLON2 tIDENTIFIER
                     {
-                        $$ = new_const_ref(p, P3_CONST_PATH_FIELD, $1, $3, &@$, &@2);
+                        $$ = new_const_ref(p, P3_CONST_PATH_FIELD, $1, $3, &@$, &@2, &@3);
                     /*% ripper: const_path_field!($:1, $:3) %*/
                         $$ = const_decl(p, $$, &@$);
                     }
                 | primary_value tCOLON2 tCONSTANT
                     {
-                        $$ = new_const_ref(p, P3_CONST_PATH_FIELD, $1, $3, &@$, &@2);
+                        $$ = new_const_ref(p, P3_CONST_PATH_FIELD, $1, $3, &@$, &@2, &@3);
                     /*% ripper: const_path_field!($:1, $:3) %*/
                         $$ = const_decl(p, $$, &@$);
                     }
                 | tCOLON3 tCONSTANT
                     {
-                        $$ = new_const_ref(p, P3_TOP_CONST_FIELD, NULL, $2, &@$, &@1);
+                        $$ = new_const_ref(p, P3_TOP_CONST_FIELD, NULL, $2, &@$, &@1, &@2);
                     /*% ripper: top_const_field!($:2) %*/
                         $$ = const_decl(p, $$, &@$);
                     }
@@ -2859,23 +2862,23 @@ lhs		: user_or_keyword_variable
                     }
                 | primary_value call_op ident_or_const
                     {
-                        $$ = new_field(p, $1, $2, $3, &@$);
+                        $$ = new_field(p, $1, $2, $3, &@$, &@2, &@3);
                     /*% ripper: field!($:1, $:2, $:3) %*/
                     }
                 | primary_value tCOLON2 tIDENTIFIER
                     {
-                        $$ = new_field(p, $1, $2, $3, &@$);
+                        $$ = new_field(p, $1, $2, $3, &@$, &@2, &@3);
                     /*% ripper: field!($:1, $:2, $:3) %*/
                     }
                 | primary_value tCOLON2 tCONSTANT
                     {
-                        $$ = new_const_ref(p, P3_CONST_PATH_FIELD, $1, $3, &@$, &@2);
+                        $$ = new_const_ref(p, P3_CONST_PATH_FIELD, $1, $3, &@$, &@2, &@3);
                     /*% ripper: const_path_field!($:1, $:3) %*/
                         $$ = const_decl(p, $$, &@$);
                     }
                 | tCOLON3 tCONSTANT
                     {
-                        $$ = new_const_ref(p, P3_TOP_CONST_FIELD, NULL, $2, &@$, &@1);
+                        $$ = new_const_ref(p, P3_TOP_CONST_FIELD, NULL, $2, &@$, &@1, &@2);
                     /*% ripper: top_const_field!($:2) %*/
                         $$ = const_decl(p, $$, &@$);
                     }
@@ -2900,17 +2903,17 @@ cname		: tIDENTIFIER
 
 cpath		: tCOLON3 cname
                     {
-                        $$ = new_const_ref(p, P3_TOP_CONST_REF, NULL, $2, &@$, &@1);
+                        $$ = new_const_ref(p, P3_TOP_CONST_REF, NULL, $2, &@$, &@1, &@2);
                     /*% ripper: top_const_ref!($:2) %*/
                     }
                 | cname
                     {
-                        $$ = new_const_ref(p, P3_CONST_REF, NULL, $1, &@$, NULL);
+                        $$ = new_const_ref(p, P3_CONST_REF, NULL, $1, &@$, NULL, &@1);
                     /*% ripper: const_ref!($:1) %*/
                     }
                 | primary_value tCOLON2 cname
                     {
-                        $$ = new_const_ref(p, P3_CONST_PATH_REF, $1, $3, &@$, &@2);
+                        $$ = new_const_ref(p, P3_CONST_PATH_REF, $1, $3, &@$, &@2, &@3);
                     /*% ripper: const_path_ref!($:1, $:3) %*/
                     }
                 ;
@@ -2919,14 +2922,14 @@ fname		: operation
                 | op
                     {
                         SET_LEX_STATE(EXPR_ENDFN);
-                        $<id>$ = $<id>1;
+                        $$ = $1;
                     }
                 | reswords
                 ;
 
 fitem		: fname
                     {
-                        $$ = new_symbol(p, p3_from_token($1), &@$, NULL);
+                        $$ = new_symbol(p, $1, &@$, NULL, &@1);
                     /*% ripper: symbol_literal!($:1) %*/
                     }
                 | symbol
@@ -2946,96 +2949,36 @@ undef_list	: fitem
                     }
                 ;
 
-op		: '|'		{
-                        $<id>$ = '|';
-                    }
-                | '^'		{
-                        $<id>$ = '^';
-                    }
-                | '&'		{
-                        $<id>$ = '&';
-                    }
-                | tCMP		{
-
-                    }
-                | tEQ		{
-
-                    }
-                | tEQQ		{
-
-                    }
-                | tMATCH	{
-
-                    }
-                | tNMATCH	{
-
-                    }
-                | '>'		{
-                        $<id>$ = '>';
-                    }
-                | tGEQ		{
-
-                    }
-                | '<'		{
-                        $<id>$ = '<';
-                    }
-                | tLEQ		{
-
-                    }
-                | tNEQ		{
-
-                    }
-                | tLSHFT	{
-
-                    }
-                | tRSHFT	{
-
-                    }
-                | '+'		{
-                        $<id>$ = '+';
-                    }
-                | '-'		{
-                        $<id>$ = '-';
-                    }
-                | '*'		{
-                        $<id>$ = '*';
-                    }
-                | tSTAR		{
-                        $<id>$ = '*';
-                    }
-                | '/'		{
-                        $<id>$ = '/';
-                    }
-                | '%'		{
-                        $<id>$ = '%';
-                    }
-                | tPOW		{
-
-                    }
-                | tDSTAR	{
-
-                    }
-                | '!'		{
-                        $<id>$ = '!';
-                    }
-                | '~'		{
-                        $<id>$ = '~';
-                    }
-                | tUPLUS	{
-
-                    }
-                | tUMINUS	{
-
-                    }
-                | tAREF		{
-
-                    }
-                | tASET		{
-
-                    }
-                | '`'		{
-                        $<id>$ = '`';
-                    }
+op		: '|'		{ $$ = '|'; }
+                | '^'		{ $$ = '^'; }
+                | '&'		{ $$ = '&'; }
+                | tCMP		{ $$ = tCMP; }
+                | tEQ		{ $$ = tEQ; }
+                | tEQQ		{ $$ = tEQQ; }
+                | tMATCH	{ $$ = tMATCH; }
+                | tNMATCH	{ $$ = tNMATCH; }
+                | '>'		{ $$ = '>'; }
+                | tGEQ		{ $$ = tGEQ; }
+                | '<'		{ $$ = '<'; }
+                | tLEQ		{ $$ = tLEQ; }
+                | tNEQ		{ $$ = tNEQ; }
+                | tLSHFT	{ $$ = tLSHFT; }
+                | tRSHFT	{ $$ = tRSHFT; }
+                | '+'		{ $$ = '+'; }
+                | '-'		{ $$ = '-'; }
+                | '*'		{ $$ = '*'; }
+                | tSTAR		{ $$ = '*'; }
+                | '/'		{ $$ = '/'; }
+                | '%'		{ $$ = '%'; }
+                | tPOW		{ $$ = tPOW; }
+                | tDSTAR	{ $$ = tDSTAR; }
+                | '!'		{ $$ = '!'; }
+                | '~'		{ $$ = '~'; }
+                | tUPLUS	{ $$ = tUPLUS; }
+                | tUMINUS	{ $$ = tUMINUS; }
+                | tAREF		{ $$ = tAREF; }
+                | tASET		{ $$ = tASET; }
+                | '`'		{ $$ = '`'; }
                 ;
 
 reswords	: keyword__LINE__ | keyword__FILE__ | keyword__ENCODING__
@@ -3212,27 +3155,27 @@ endless_arg	: arg %prec modifier_rescue
                 ;
 
 relop		: '>'  {
-                        $<id>$ = '>';
+                        $$ = '>';
                     }
                 | '<'  {
-                        $<id>$ = '<';
+                        $$ = '<';
                     }
                 | tGEQ {
-                        $<id>$ = idGE;
+                        $$ = idGE;
                     }
                 | tLEQ {
-                        $<id>$ = idLE;
+                        $$ = idLE;
                     }
                 ;
 
 rel_expr	: arg relop arg   %prec '>'
                     {
-                        $$ = call_bin_op(p, $1, ($<id>2), $3, &@2, &@$);
+                        $$ = call_bin_op(p, $1, $2, $3, &@2, &@$);
                     /*% ripper: binary!($:1, ID2VAL($2), $:3) %*/
                     }
                 | rel_expr relop arg   %prec '>'
                     {
-                        $$ = call_bin_op(p, $1, ($<id>2), $3, &@2, &@$);
+                        $$ = call_bin_op(p, $1, $2, $3, &@2, &@$);
                     /*% ripper: binary!($:1, ID2VAL($2), $:3) %*/
                     }
                 ;
@@ -3532,7 +3475,7 @@ primary		: inline_primary
             | backref
             | tFID[fid]
                 {
-                        pm_node_t *call = new_fcall(p, $fid, &@$);
+                        pm_node_t *call = new_fcall(p, $fid, &@fid);
                         struct p3_sequence *arguments = new_list(p, &@$);
                         $$ = method_add_arg(p, call, arguments, &@$);
                 /*% ripper: method_add_arg!(fcall!($:fid), args_new!) %*/
@@ -3562,12 +3505,12 @@ primary		: inline_primary
                     }
             | primary_value[recv] tCOLON2[op] tCONSTANT[name]
                 {
-                        $$ = new_const_ref(p, P3_CONST_PATH_REF, $recv, $name, &@$, &@2);
+                        $$ = new_const_ref(p, P3_CONST_PATH_REF, $recv, $name, &@$, &@2, &@name);
                 /*% ripper: const_path_ref!($:recv, $:name) %*/
                     }
             | tCOLON3[top] tCONSTANT[name]
                 {
-                        $$ = new_const_ref(p, P3_TOP_CONST_REF, NULL, $name, &@$, &@1);
+                        $$ = new_const_ref(p, P3_TOP_CONST_REF, NULL, $name, &@$, &@1, &@name);
                 /*% ripper: top_const_ref!($:name) %*/
                     }
             | tLBRACK aref_args[args] ']'
@@ -3622,7 +3565,7 @@ primary		: inline_primary
                     }
             | fcall[call] brace_block[block]
                 {
-                        pm_node_t *call = new_fcall(p, $call, &@$);
+                        pm_node_t *call = new_fcall(p, $call, &@call);
                         struct p3_sequence *arguments = new_list(p, &@$);
                         pm_node_t *call_with_arguments = method_add_arg(p, call, arguments, &@$);
                         $$ = method_add_block(p, call_with_arguments, $block, &@$);
@@ -4032,8 +3975,8 @@ for_var		: lhs
 
 f_marg		: f_norm_arg
                     {
-                        arg_var(p, $<id>1);
-                        $$ = p3_from_token($1);
+                        arg_var(p, $1);
+                        $$ = p3_from_node(new_required_arg(p, $1, &@1));
                     }
                 | tLPAREN f_margs rparen
                     {
@@ -4050,25 +3993,25 @@ f_margs		: mlhs_items(f_marg)
                     }
                 | mlhs_items(f_marg) ',' f_rest_marg
                     {
-                        $$ = args_add_star(p, p3_from_sequence($1), p3_as_node(p, p3_from_token($3)), &@$, &$<token_loc>3);
+                        $$ = args_add_star(p, p3_from_sequence($1), $3, &@$, &$<token_loc>3);
                     /*% ripper: mlhs_add_star!($:1, $:3) %*/
                     }
                 | mlhs_items(f_marg) ',' f_rest_marg ',' mlhs_items(f_marg)
                     {
-                        struct p3_sequence *arguments = args_add_star(p, p3_from_sequence($1), p3_as_node(p, p3_from_token($3)), &@$, &$<token_loc>3);
+                        struct p3_sequence *arguments = args_add_star(p, p3_from_sequence($1), $3, &@$, &$<token_loc>3);
                         $$ = mlhs_add_post(p, arguments, $5, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!($:1, $:3), $:5) %*/
                     }
                 | f_rest_marg
                     {
                         struct p3_sequence *list = new_list(p, &@$);
-                        $$ = args_add_star(p, p3_from_sequence(list), p3_as_node(p, p3_from_token($1)), &@$, &$<token_loc>1);
+                        $$ = args_add_star(p, p3_from_sequence(list), $1, &@$, &$<token_loc>1);
                     /*% ripper: mlhs_add_star!(mlhs_new!, $:1) %*/
                     }
                 | f_rest_marg ',' mlhs_items(f_marg)
                     {
                         struct p3_sequence *list = new_list(p, &@$);
-                        struct p3_sequence *arguments = args_add_star(p, p3_from_sequence(list), p3_as_node(p, p3_from_token($1)), &@$, &$<token_loc>1);
+                        struct p3_sequence *arguments = args_add_star(p, p3_from_sequence(list), $1, &@$, &$<token_loc>1);
                         $$ = mlhs_add_post(p, arguments, $3, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!(mlhs_new!, $:1), $:3) %*/
                     }
@@ -4076,8 +4019,8 @@ f_margs		: mlhs_items(f_marg)
 
 f_rest_marg	: tSTAR f_norm_arg
                     {
-                        arg_var(p, $<id>2);
-                        $$ = $2;
+                        arg_var(p, $2);
+                        $$ = new_required_arg(p, $2, &@2);
                         $<token_loc>$ = @1;
                     /*% ripper: $:2 %*/
                     }
@@ -4096,7 +4039,6 @@ f_any_kwrest	: f_kwrest
                     }
                 | f_no_kwarg
                     {
-                        $<id>$ = idNil;
                         $$ = $1;
                     /*% ripper: ID2VAL(idNil) %*/
                     }
@@ -4156,13 +4098,11 @@ opt_block_param	: /* none */
 
 opt_bv_decl	: '\n'?
                     {
-                        $<id>$ = 0;
                         $$ = p3_to_sequence(P3_FALSE);
                     /*% ripper: Qfalse %*/
                     }
                 | '\n'? ';' bv_decls '\n'?
                     {
-                        $<id>$ = 0;
                         $$ = $3;
                     /*% ripper: $:3 %*/
                     }
@@ -4170,19 +4110,19 @@ opt_bv_decl	: '\n'?
 
 bv_decls	: bvar
                     {
-                        $$ = p3_to_sequence(p3_values(p, 1, p3_from_token($1)));
+                        $$ = p3_to_sequence(p3_values(p, 1, p3_from_node(new_block_local(p, $1, &@1))));
                     /*% ripper[brace]: rb_ary_new3(1, $:1) %*/
                     }
                 | bv_decls ',' bvar
                     {
-                        $$ = p3_to_sequence(p3_sequence_push(p, p3_from_sequence($1), p3_from_token($3)));
+                        $$ = p3_to_sequence(p3_sequence_push(p, p3_from_sequence($1), p3_from_node(new_block_local(p, $3, &@3))));
                     /*% ripper[brace]: rb_ary_push($:1, $:3) %*/
                     }
                 ;
 
 bvar		: tIDENTIFIER
                     {
-                        new_bv(p, $<id>1);
+                        new_bv(p, $1);
                         $$ = $1;
                     /*% ripper: $:1 %*/
                     }
@@ -4271,7 +4211,7 @@ block_call	: command do_block
                     }
                 | block_call call_op2 operation2 opt_paren_args
                     {
-                        $$ = new_call(p, $1, $2, $3, NULL, &@$);
+                        $$ = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3);
                         $$ = method_add_arg(p, $$, $4, &@$);
                     /*% ripper: call!($:1, $:2, $:3) %*/
                         if ($4) {
@@ -4280,25 +4220,25 @@ block_call	: command do_block
                     }
                 | block_call call_op2 operation2 opt_paren_args brace_block
                     {
-                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$);
+                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
                         $$ = method_add_block(p, call, $5, &@$);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | block_call call_op2 operation2 command_args do_block
                     {
-                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$);
+                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
                         $$ = method_add_block(p, call, $5, &@$);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | block_call call_op2 operation2 command_args cmd_brace_block
                     {
-                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$);
+                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
                         $$ = method_add_block(p, call, $5, &@$);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | block_call call_op2 paren_args
                     {
-                        pm_node_t *call2 = new_call(p, $1, $2, NULL, NULL, &@$);
+                        pm_node_t *call2 = new_call(p, $1, $2, 0, NULL, &@$, &@2, NULL);
                         $$ = method_add_arg(p, call2, $3, &@$);
                     /*% ripper: method_add_arg!(call!($:1, $:2, ID2VAL(idCall)), $:3) %*/
                     }
@@ -4306,13 +4246,13 @@ block_call	: command do_block
 
 method_call	: fcall paren_args
                     {
-                        pm_node_t *call = new_fcall(p, $1, &@$);
+                        pm_node_t *call = new_fcall(p, $1, &@1);
                         $$ = method_add_arg(p, call, $2, &@$);
                     /*% ripper: method_add_arg!(fcall!($:1), $:2) %*/
                     }
                 | primary_value call_op operation2 opt_paren_args
                     {
-                        $$ = new_call(p, $1, $2, $3, NULL, &@$);
+                        $$ = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3);
                         $$ = method_add_arg(p, $$, $4, &@$);
                     /*% ripper: call!($:1, $:2, $:3) %*/
                         if ($4) {
@@ -4321,18 +4261,18 @@ method_call	: fcall paren_args
                     }
                 | primary_value tCOLON2 operation2 paren_args
                     {
-                        pm_node_t *call2 = new_call(p, $1, $2, $3, NULL, &@$);
+                        pm_node_t *call2 = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3);
                         $$ = method_add_arg(p, call2, $4, &@$);
                     /*% ripper: method_add_arg!(call!($:1, $:2, $:3), $:4) %*/
                     }
                 | primary_value tCOLON2 operation3
                     {
-                        $$ = new_call(p, $1, $2, $3, NULL, &@$);
+                        $$ = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3);
                     /*% ripper: call!($:1, $:2, $:3) %*/
                     }
                 | primary_value call_op2 paren_args
                     {
-                        pm_node_t *call2 = new_call(p, $1, $2, NULL, NULL, &@$);
+                        pm_node_t *call2 = new_call(p, $1, $2, 0, NULL, &@$, &@2, NULL);
                         $$ = method_add_arg(p, call2, $3, &@$);
                     /*% ripper: method_add_arg!(call!($:1, $:2, ID2VAL(idCall)), $:3) %*/
                     }
@@ -4709,7 +4649,7 @@ p_find		: p_rest ',' p_args_post ',' p_rest
 
 p_rest		: tSTAR tIDENTIFIER
                     {
-                        error_duplicate_pattern_variable(p, $<id>2, &@2);
+                        error_duplicate_pattern_variable(p, $2, &@2);
                         $$ = new_splat(p, assignable(p, $2, &@2), &@$, &@1);
                     /*% ripper: var_field!($:2) %*/
                     }
@@ -4783,7 +4723,7 @@ p_kw		: p_kw_label p_expr
 
 p_kw_label	: tLABEL
                     {
-                        $$ = p3_from_token($1);
+                        $$ = p3_from_node(new_label(p, $1, &@1));
 
                     }
                 | tSTRING_BEG string_contents tLABEL_END
@@ -4795,14 +4735,12 @@ p_kw_label	: tLABEL
 
 p_kwrest	: kwrest_mark tIDENTIFIER
                     {
-                        error_duplicate_pattern_variable(p, $<id>2, &@2);
-                        $<id>$ = $<id>2;
+                        error_duplicate_pattern_variable(p, $2, &@2);
                         $$ = new_assoc_splat(p, assignable(p, $2, &@2), &@$, &@1);
                     /*% ripper: var_field!($:2) %*/
                     }
                 | kwrest_mark
                     {
-                        $<id>$ = 0;
                         $$ = new_assoc_splat(p, NULL, &@$, &@1);
                     /*% ripper: Qnil %*/
                     }
@@ -4810,7 +4748,6 @@ p_kwrest	: kwrest_mark tIDENTIFIER
 
 p_kwnorest	: kwrest_mark keyword_nil
                     {
-                        $<id>$ = 0;
                         $$ = new_no_keywords(p, &@$, &@1, &@2);
                     }
                 ;
@@ -4818,7 +4755,6 @@ p_kwnorest	: kwrest_mark keyword_nil
 p_any_kwrest	: p_kwrest
                 | p_kwnorest
                     {
-                        $<id>$ = idNil;
                         $$ = $1;
                     /*% ripper: var_field!(ID2VAL(idNil)) %*/
                     }
@@ -4842,7 +4778,7 @@ p_primitive	: inline_primary
 
 p_variable	: tIDENTIFIER
                     {
-                        error_duplicate_pattern_variable(p, $<id>1, &@1);
+                        error_duplicate_pattern_variable(p, $1, &@1);
                     /*% ripper: var_field!($:1) %*/
                         $$ = assignable(p, $1, &@$);
                     }
@@ -4850,15 +4786,15 @@ p_variable	: tIDENTIFIER
 
 p_var_ref	: '^' tIDENTIFIER
                     {
-                        if (!lvar_defined(p, $<id>2) &&
-                            !(dyna_in_block(p) && (NUMPARAM_ID_P($<id>2) || $<id>2 == idIt)))
+                        if (!lvar_defined(p, $2) &&
+                            !(dyna_in_block(p) && (NUMPARAM_ID_P($2) || $2 == idIt)))
                             yyerror1(&@2, "no such local variable");
-                        $$ = gettable(p, $2, &@$);
+                        $$ = new_pinned_variable(p, $2, &@$, &@1, &@2);
                     /*% ripper: var_ref!($:2) %*/
                     }
                 | '^' nonlocal_var
                     {
-                        $$ = gettable(p, $2, &@$);
+                        $$ = new_pinned_variable(p, $2, &@$, &@1, &@2);
                     /*% ripper: var_ref!($:2) %*/
                     }
                 ;
@@ -4872,12 +4808,12 @@ p_expr_ref	: '^' tLPAREN expr_value rparen
 
 p_const 	: tCOLON3 cname
                     {
-                        $$ = new_const_ref(p, P3_TOP_CONST_REF, NULL, $2, &@$, &@1);
+                        $$ = new_const_ref(p, P3_TOP_CONST_REF, NULL, $2, &@$, &@1, &@2);
                     /*% ripper: top_const_ref!($:2) %*/
                     }
                 | p_const tCOLON2 cname
                     {
-                        $$ = new_const_ref(p, P3_CONST_PATH_REF, $1, $3, &@$, &@2);
+                        $$ = new_const_ref(p, P3_CONST_PATH_REF, $1, $3, &@$, &@2, &@3);
                     /*% ripper: const_path_ref!($:1, $:3) %*/
                     }
                 | tCONSTANT
@@ -4978,7 +4914,7 @@ xstring		: tXSTRING_BEG xstring_contents tSTRING_END
 
 regexp		: tREGEXP_BEG regexp_contents tREGEXP_END
                     {
-                        $$ = new_string_literal(p, P3_REGEXP_LITERAL, $2, p3_from_token($3), &@$);
+                        $$ = new_string_literal(p, P3_REGEXP_LITERAL, $2, p3_number($3), &@$);
                     /*% ripper: regexp_literal!($:2, $:3) %*/
                     }
                 ;
@@ -5163,7 +5099,7 @@ symbol		: ssym
 ssym		: tSYMBEG sym
                     {
                         SET_LEX_STATE(EXPR_END);
-                        $$ = new_symbol(p, p3_from_token($2), &@$, &@1);
+                        $$ = new_symbol(p, $2, &@$, &@1, &@2);
                     /*% ripper: symbol_literal!(symbol!($:2)) %*/
                     }
                 ;
@@ -5203,32 +5139,18 @@ user_variable	: ident_or_const
                 | nonlocal_var
                 ;
 
-keyword_variable: keyword_nil {
-
-                    }
-                | keyword_self {
-
-                    }
-                | keyword_true {
-
-                    }
-                | keyword_false {
-
-                    }
-                | keyword__FILE__ {
-
-                    }
-                | keyword__LINE__ {
-
-                    }
-                | keyword__ENCODING__ {
-
-                    }
+keyword_variable: keyword_nil {$$ = KWD2EID(nil, $1);}
+                | keyword_self {$$ = KWD2EID(self, $1);}
+                | keyword_true {$$ = KWD2EID(true, $1);}
+                | keyword_false {$$ = KWD2EID(false, $1);}
+                | keyword__FILE__ {$$ = KWD2EID(_FILE__, $1);}
+                | keyword__LINE__ {$$ = KWD2EID(_LINE__, $1);}
+                | keyword__ENCODING__ {$$ = KWD2EID(_ENCODING__, $1);}
                 ;
 
 var_ref		: user_variable
                     {
-                        if (id_is_var(p, $<id>1)) {
+                        if (id_is_var(p, $1)) {
                             $$ = gettable(p, $1, &@$);
                         /*% ripper: var_ref!($:1) %*/
                         }
@@ -5421,7 +5343,6 @@ f_largs		: f_args-list(largs_tail, none)
 
 args_forward	: tBDOT3
                     {
-                        $<id>$ = idFWD_KWREST;
                         $$ = new_args_forward(p, &@$);
                     /*% ripper: args_forward! %*/
                     }
@@ -5433,8 +5354,7 @@ f_bad_arg	: tCONSTANT
                     /*%%%*/
                         yyerror1(&@1, mesg);
                     /*% %*/
-                        $<id>$ = 0;
-                        $$ = NULL;
+                        $$ = 0;
                     /*% ripper[error]: param_error!(ERR_MESG(), $:1) %*/
                     }
                 | tIVAR
@@ -5443,8 +5363,7 @@ f_bad_arg	: tCONSTANT
                     /*%%%*/
                         yyerror1(&@1, mesg);
                     /*% %*/
-                        $<id>$ = 0;
-                        $$ = NULL;
+                        $$ = 0;
                     /*% ripper[error]: param_error!(ERR_MESG(), $:1) %*/
                     }
                 | tGVAR
@@ -5453,8 +5372,7 @@ f_bad_arg	: tCONSTANT
                     /*%%%*/
                         yyerror1(&@1, mesg);
                     /*% %*/
-                        $<id>$ = 0;
-                        $$ = NULL;
+                        $$ = 0;
                     /*% ripper[error]: param_error!(ERR_MESG(), $:1) %*/
                     }
                 | tCVAR
@@ -5463,8 +5381,7 @@ f_bad_arg	: tCONSTANT
                     /*%%%*/
                         yyerror1(&@1, mesg);
                     /*% %*/
-                        $<id>$ = 0;
-                        $$ = NULL;
+                        $$ = 0;
                     /*% ripper[error]: param_error!(ERR_MESG(), $:1) %*/
                     }
                 ;
@@ -5472,7 +5389,7 @@ f_bad_arg	: tCONSTANT
 f_norm_arg	: f_bad_arg
                 | tIDENTIFIER
                     {
-                        VALUE e = formal_argument_error(p, $<id>$ = $<id>1);
+                        VALUE e = formal_argument_error(p, $$ = $1);
                         if (RTEST(e)) {
 #ifndef RIPPER
                             yyerror1(&@$, StringValueCStr(e));
@@ -5484,14 +5401,14 @@ f_norm_arg	: f_bad_arg
 
 f_arg_asgn	: f_norm_arg
                     {
-                        arg_var(p, $<id>1);
-                        $<id>$ = $<id>1;
+                        arg_var(p, $1);
+                        $$ = $1;
                     }
                 ;
 
 f_arg_item	: f_arg_asgn
                     {
-                        $$=p3_from_token($1);
+                        $$=p3_from_node(new_required_arg(p, $1, &@1));
                     /*% ripper: $:1 %*/
                     }
                 | tLPAREN f_margs rparen
@@ -5516,14 +5433,14 @@ f_arg		: f_arg_item
 
 f_label 	: tLABEL
                     {
-                        VALUE e = formal_argument_error(p, $<id>$ = $<id>1);
+                        VALUE e = formal_argument_error(p, $$ = $1);
                         if (RTEST(e)) {
 #ifndef RIPPER
                             yyerror1(&@$, StringValueCStr(e));
 #endif
                             /*% ripper[error]: param_error!(?e, $:1) %*/
                         }
-                        arg_var(p, $<id>1);
+                        arg_var(p, $1);
                         p->ctxt.in_argdef = 0;
                         $$ = $1;
                         /*% ripper: $:1 %*/
@@ -5543,16 +5460,14 @@ f_no_kwarg	: p_kwnorest
 
 f_kwrest	: kwrest_mark tIDENTIFIER
                     {
-                        arg_var(p, shadowing_lvar(p, $<id>2));
-                        $<id>$ = $<id>2;
-                        $$ = new_kwrest_arg(p, $2, &@$, &@1);
+                        arg_var(p, shadowing_lvar(p, $2));
+                        $$ = new_kwrest_arg(p, $2, &@$, &@1, &@2);
                     /*% ripper: kwrest_param!($:2) %*/
                     }
                 | kwrest_mark
                     {
                         arg_var(p, idFWD_KWREST);
-                        $<id>$ = idFWD_KWREST;
-                        $$ = new_kwrest_arg(p, NULL, &@$, &@1);
+                        $$ = new_kwrest_arg(p, 0, &@$, &@1, NULL);
                     /*% ripper: kwrest_param!(Qnil) %*/
                     }
                 ;
@@ -5563,16 +5478,14 @@ restarg_mark	: '*'
 
 f_rest_arg	: restarg_mark tIDENTIFIER
                     {
-                        arg_var(p, shadowing_lvar(p, $<id>2));
-                        $<id>$ = $<id>2;
-                        $$ = new_rest_arg(p, $2, &@$, &@1);
+                        arg_var(p, shadowing_lvar(p, $2));
+                        $$ = new_rest_arg(p, $2, &@$, &@1, &@2);
                     /*% ripper: rest_param!($:2) %*/
                     }
                 | restarg_mark
                     {
                         arg_var(p, idFWD_REST);
-                        $<id>$ = idFWD_REST;
-                        $$ = new_rest_arg(p, NULL, &@$, &@1);
+                        $$ = new_rest_arg(p, 0, &@$, &@1, NULL);
                     /*% ripper: rest_param!(Qnil) %*/
                     }
                 ;
@@ -5583,29 +5496,25 @@ blkarg_mark	: '&'
 
 f_block_arg	: blkarg_mark tIDENTIFIER
                     {
-                        arg_var(p, shadowing_lvar(p, $<id>2));
-                        $<id>$ = $<id>2;
-                        $$ = new_block_arg(p, p3_from_token($2), &@$, &@1, NULL);
+                        arg_var(p, shadowing_lvar(p, $2));
+                        $$ = new_block_arg(p, $2, &@$, &@1, &@2);
                     /*% ripper: blockarg!($:2) %*/
                     }
                 | blkarg_mark keyword_nil
                     {
-                        $<id>$ = idNil;
-                        $$ = new_block_arg(p, p3_id(idNil), &@$, &@1, &@2);
+                        $$ = new_block_arg(p, idNil, &@$, &@1, &@2);
                     /*% ripper: blockarg!(ID2VAL(idNil)) %*/
                     }
                 | blkarg_mark
                     {
                         arg_var(p, idFWD_BLOCK);
-                        $<id>$ = idFWD_BLOCK;
-                        $$ = new_block_arg(p, P3_NONE, &@$, &@1, NULL);
+                        $$ = new_block_arg(p, 0, &@$, &@1, NULL);
                     /*% ripper: blockarg!(Qnil) %*/
                     }
                 ;
 
 opt_comma	: ','?
                     {
-                        $<id>$ = 0;
                         $$ = NULL;
                     /*% ripper: Qnil %*/
                     }
@@ -5660,12 +5569,12 @@ assoc		: arg_value tASSOC arg_value
                     }
                 | tLABEL arg_value
                     {
-                        $$ = new_assoc(p, p3_from_token($1), $2, NULL, &@$);
+                        $$ = new_assoc(p, p3_from_node(new_label(p, $1, &@1)), $2, NULL, &@$);
                     /*% ripper: assoc_new!($:1, $:2) %*/
                     }
                 | tLABEL
                     {
-                        $$ = new_assoc(p, p3_from_token($1), NULL, NULL, &@$);
+                        $$ = new_assoc(p, p3_from_node(new_label(p, $1, &@1)), NULL, NULL, &@$);
                     /*% ripper: assoc_new!($:1, Qnil) %*/
                     }
                 | tSTRING_BEG string_contents tLABEL_END arg_value
@@ -5765,7 +5674,6 @@ parse3_set_literal(struct parser_params *p, p3_value_t value)
 {
     p->prism->literal = value;
     if (value.kind == P3_NODE) p->lval->node = value.node;
-    else if (value.kind == P3_TEXT) p->lval->token = value.token;
     else p->lval->value = value;
 }
 #define set_parser_s_value(x) parse3_set_literal(p, (x))
@@ -5779,11 +5687,7 @@ do { \
 } while(0)
 # define set_yylval_num(x) { yylval.num = (x); p->prism->literal = p3_number(x); }
 # define set_yylval_id(x) (yylval.id = (x))
-# define PARSE3_NAME_VALUE(x) p3_id(x)
-# define set_yylval_name(x) { \
-  (yylval.id = (x)); \
-  set_parser_s_value(PARSE3_NAME_VALUE(x)); \
-}
+# define set_yylval_name(x) set_yylval_id(x)
 # define yylval_id() (yylval.id)
 
 #define set_yylval_noname() set_yylval_id(keyword_nil)
@@ -5806,7 +5710,6 @@ parse3_set_token(struct parser_params *p, int kind, p3_value_t value)
         p->lval->node = p3_to_node(value);
         break;
     default:
-        p->lval->token = p3_to_token(value);
         break;
     }
 }
@@ -10805,11 +10708,11 @@ ripper_value(struct parser_params *p)
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 static inline const char *p3_text_ptr(p3_value_t v) {
-    return v.kind == P3_IDENTIFIER ? rb_id2name(v.id) : v.token->bytes;
+    return v.token->bytes;
 }
 
 static inline long p3_text_size(p3_value_t v) {
-    return v.kind == P3_IDENTIFIER ? strlen(rb_id2name(v.id)) : v.token->length;
+    return v.token->length;
 }
 
 static void
@@ -11017,7 +10920,6 @@ p3_text_cat(struct parse3_data *q, p3_value_t value, const char *suffix)
 static ID
 p3_text_intern(p3_value_t value)
 {
-    if (value.kind == P3_IDENTIFIER) return value.id;
     return rb_intern3(value.token->bytes, value.token->length, (rb_encoding *)value.token->encoding);
 }
 
@@ -11110,14 +11012,21 @@ p3_join(pm_location_t left, pm_location_t right)
 }
 
 
+/* Convert a lexer ID only when constructing a Prism node. */
 static pm_constant_id_t
-p3_name(struct parse3_data *q, p3_value_t value)
+p3_name(struct parse3_data *q, ID id)
 {
-    if (p3_none_p(value) || p3_false_p(value))
-        return 0;
-    if (p3_id_p(value))
-        value = p3_id_text(value);
-    if (!p3_text_p(value) && !p3_id_p(value))
+    if (!id) return 0;
+    const char *name = rb_id2name(id);
+    /* The lexer uses keyword_nil when recovering from an invalid name. */
+    if (!name) return 0;
+    return pm_parser_constant_insert(q->parser, (const uint8_t *)name, strlen(name));
+}
+
+static pm_constant_id_t
+p3_text_name(struct parse3_data *q, p3_value_t value)
+{
+    if (!p3_text_p(value))
         return 0;
     size_t length = p3_text_size(value);
     if (length == 2 && p3_text_ptr(value)[1] == '@' &&
@@ -11183,23 +11092,34 @@ p3_args(struct parse3_data *q, p3_value_t value)
     return node;
 }
 
-static p3_value_t
-p3_read(struct parser_params *p, p3_value_t token, bool target, bool variable_call, pm_location_t full)
+static pm_node_t *
+p3_read(struct parser_params *p, ID id, bool target, bool variable_call, pm_location_t loc)
 {
     struct parse3_data *q = p->prism;
-    if (p3_node(token))
-        return token;
-    if (p3_none_p(token) || p3_false_p(token))
-        return P3_NONE;
-    if (p3_id_p(token))
-        token = p3_id_text(token);
-    pm_location_t loc = p3_vloc(token);
-    p3_value_t kind_value =
-        p3_text_p(token) ? p3_number(token.token->kind) : P3_NONE;
-    int kind = p3_none_p(kind_value) ? tIDENTIFIER : p3_number_get(kind_value);
-    pm_constant_id_t name = p3_name(q, token);
-    if (kind == tIDENTIFIER) {
-        ID id = p3_text_intern(token);
+    if (!id) return NULL;
+    switch (id) {
+    case keyword_nil:
+        return (pm_node_t *)NEW_PM_NODE(nil, NIL, loc);
+    case keyword_true:
+        return (pm_node_t *)NEW_PM_NODE(true, TRUE, loc);
+    case keyword_false:
+        return (pm_node_t *)NEW_PM_NODE(false, FALSE, loc);
+    case keyword_self:
+        return (pm_node_t *)NEW_PM_NODE(self, SELF, loc);
+    case keyword__LINE__:
+        return (pm_node_t *)NEW_PM_NODE(source_line, SOURCE_LINE, loc);
+    case keyword__ENCODING__:
+        return (pm_node_t *)NEW_PM_NODE(source_encoding, SOURCE_ENCODING, loc);
+    case keyword__FILE__: {
+        pm_source_file_node_t *node = NEW_PM_NODE(source_file, SOURCE_FILE, loc);
+        node->filepath = *pm_parser_filepath(q->parser);
+        if (p->frozen_string_literal == 1) node->base.flags |= PM_STRING_FLAGS_FROZEN;
+        if (p->frozen_string_literal == 0) node->base.flags |= PM_STRING_FLAGS_MUTABLE;
+        return &node->base;
+    }
+    }
+    pm_constant_id_t name = p3_name(q, id);
+    if (is_local_id(id)) {
         if (target && NUMPARAM_ID_P(id)) {
             if (dyna_in_block(p) && dvar_curr(p, id))
                 compile_error(p, "Can't assign to numbered parameter _%d", NUMPARAM_ID_TO_IDX(id));
@@ -11215,52 +11135,32 @@ p3_read(struct parser_params *p, p3_value_t token, bool target, bool variable_ca
             if (used) *used |= LVAR_USED;
         }
     }
-    if (variable_call && (kind == tIDENTIFIER || kind == tFID) && !lvar_defined(p, p3_text_intern(token))) {
+    if (variable_call && (is_local_id(id) || is_internal_id(id)) && !lvar_defined(p, id)) {
         pm_call_node_t *call = NEW_PM_NODE(call, CALL, loc);
         call->name = name;
         call->message_loc = loc;
         call->base.flags = PM_CALL_NODE_FLAGS_VARIABLE_CALL | PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
-        return P3_WRAP(call);
+        return &call->base;
     }
-    switch (kind) {
-    case keyword_nil:
-        return P3_WRAP(NEW_PM_NODE(nil, NIL, loc));
-    case keyword_true:
-        return P3_WRAP(NEW_PM_NODE(true, TRUE, loc));
-    case keyword_false:
-        return P3_WRAP(NEW_PM_NODE(false, FALSE, loc));
-    case keyword_self:
-        return P3_WRAP(NEW_PM_NODE(self, SELF, loc));
-    case keyword__LINE__:
-        return P3_WRAP(NEW_PM_NODE(source_line, SOURCE_LINE, loc));
-    case keyword__ENCODING__:
-        return P3_WRAP(NEW_PM_NODE(source_encoding, SOURCE_ENCODING, loc));
-    case keyword__FILE__: {
-        pm_source_file_node_t *node = NEW_PM_NODE(source_file, SOURCE_FILE, loc);
-        node->filepath = *pm_parser_filepath(q->parser);
-        if (p->frozen_string_literal == 1) node->base.flags |= PM_STRING_FLAGS_FROZEN;
-        if (p->frozen_string_literal == 0) node->base.flags |= PM_STRING_FLAGS_MUTABLE;
-        return P3_WRAP(node);
+    switch (id_type(id)) {
+#define P3_READ_CASE(type_id, type, upper)                                                       \
+    case type_id: {                                                                              \
+        if (target) {                                                                            \
+            pm_##type##_target_node_t *n = NEW_PM_NODE(type##_target, upper##_TARGET, loc);      \
+            n->name = name;                                                                      \
+            return &n->base;                                                                     \
+        }                                                                                        \
+        pm_##type##_read_node_t *n = NEW_PM_NODE(type##_read, upper##_READ, loc);                \
+        n->name = name;                                                                          \
+        return &n->base;                                                                         \
     }
-#define P3_READ_CASE(tok, type, upper)                                                                       \
-    case tok: {                                                                                              \
-        if (target) {                                                                                        \
-            pm_##type##_target_node_t *n = NEW_PM_NODE(type##_target, upper##_TARGET, loc);                           \
-            n->name = name;                                                                                  \
-            return P3_WRAP(n);                                                                               \
-        }                                                                                                    \
-        pm_##type##_read_node_t *n = NEW_PM_NODE(type##_read, upper##_READ, loc);                                     \
-        n->name = name;                                                                                      \
-        return P3_WRAP(n);                                                                                   \
-    }
-        P3_READ_CASE(tCONSTANT, constant, CONSTANT)
-        P3_READ_CASE(tIVAR, instance_variable, INSTANCE_VARIABLE)
-        P3_READ_CASE(tCVAR, class_variable, CLASS_VARIABLE)
-        P3_READ_CASE(tGVAR, global_variable, GLOBAL_VARIABLE)
+        P3_READ_CASE(ID_CONST, constant, CONSTANT)
+        P3_READ_CASE(ID_INSTANCE, instance_variable, INSTANCE_VARIABLE)
+        P3_READ_CASE(ID_CLASS, class_variable, CLASS_VARIABLE)
+        P3_READ_CASE(ID_GLOBAL, global_variable, GLOBAL_VARIABLE)
 #undef P3_READ_CASE
     default: {
         if (target) {
-            ID id = p3_text_intern(token);
             bool declaration = !lvar_defined(p, id);
             if (declaration) local_var(p, id);
             else {
@@ -11274,11 +11174,11 @@ p3_read(struct parser_params *p, p3_value_t token, bool target, bool variable_ca
             /* Preserve lexical declaration order until scope resolution. An
              * outer assignment appearing later must not capture this local. */
             n->depth = declaration ? UINT32_MAX : 0;
-            return P3_WRAP(n);
+            return &n->base;
         }
         pm_local_variable_read_node_t *n = NEW_PM_NODE(local_variable_read, LOCAL_VARIABLE_READ, loc);
         n->name = name;
-        return P3_WRAP(n);
+        return &n->base;
     }
     }
 }
@@ -11370,7 +11270,7 @@ p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location
         p3_value_t setter = p3_text_new(q, (const char *)pm_constant_start(name), pm_constant_length(name));
         p3_text_cat(q, setter, "=");
         n->receiver = t->receiver;
-        n->name = p3_name(q, setter);
+        n->name = p3_text_name(q, setter);
         n->message_loc = t->message_loc;
         n->call_operator_loc = t->call_operator_loc;
         n->base.flags = PM_CALL_NODE_FLAGS_ATTRIBUTE_WRITE | t->base.flags;
@@ -11416,12 +11316,11 @@ p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location
 
 static void p3_delimiters(struct parse3_data *q, p3_value_t value, pm_location_t *opening, pm_location_t *closing);
 static pm_call_node_t *
-p3_call(struct parse3_data *q, pm_node_t *receiver, p3_value_t name, p3_value_t args, pm_location_t loc)
+p3_call(struct parse3_data *q, pm_node_t *receiver, ID name, p3_value_t args, pm_location_t loc)
 {
     pm_call_node_t *n = NEW_PM_NODE(call, CALL, loc);
     n->receiver = receiver;
     n->name = p3_name(q, name);
-    n->message_loc = p3_vloc(name);
     n->arguments = p3_args(q, args);
     p3_delimiters(q, args, &n->opening_loc, &n->closing_loc);
     if (n->arguments && n->arguments->arguments.size) {
@@ -11455,10 +11354,6 @@ p3_as_node(struct parser_params *p, p3_value_t value)
         return n;
     if (p3_sequence_p(value))
         return p3_expression(p->prism, value);
-    if (p3_id_p(value))
-        value = p3_id_text(value);
-    if (p3_text_p(value))
-        return p3_node(p3_read(p, value, false, false, (pm_location_t){0}));
     return NULL;
 }
 
@@ -11496,11 +11391,7 @@ p3_parameter(struct parse3_data *q, p3_value_t value)
         return p3_parameter_node(q, p3_node(value));
     if (p3_sequence_p(value))
         return p3_parameter_node(q, p3_multi_target(q, value, p3_vloc(value)));
-    if (!p3_text_p(value) && !p3_id_p(value))
-        return NULL;
-    pm_required_parameter_node_t *n = NEW_PM_NODE(required_parameter, REQUIRED_PARAMETER, p3_vloc(value));
-    n->name = p3_name(q, value);
-    return &n->base;
+    return NULL;
 }
 
 static pm_node_list_t
@@ -11559,19 +11450,7 @@ p3_label(struct parse3_data *q, p3_value_t value, pm_location_t full)
 {
     pm_node_t *node = p3_node(value);
     pm_symbol_node_t *symbol;
-    if (!node) {
-        if (!p3_text_p(value))
-            rb_raise(rb_eSyntaxError, "parse3.y: invalid label");
-        pm_location_t loc = p3_vloc(value);
-        size_t length = p3_text_size(value);
-        if (length && p3_text_ptr(value)[length - 1] == ':')
-            length--;
-        symbol = NEW_PM_NODE(symbol, SYMBOL, loc);
-        symbol->content_loc = (pm_location_t){loc.start, (uint32_t)length};
-        symbol->closing_loc = (pm_location_t){loc.start + (uint32_t)length, loc.length - (uint32_t)length};
-        pm_string_init(&symbol->unescaped, pm_arena_memdup(q->arena, p3_text_ptr(value), length, 1), length);
-        return &symbol->base;
-    }
+    if (!node) rb_raise(rb_eSyntaxError, "parse3.y: invalid label");
     if (node->type == PM_SYMBOL_NODE || node->type == PM_INTERPOLATED_SYMBOL_NODE)
         return node;
     if (node->type == PM_STRING_NODE) {
@@ -12043,7 +11922,7 @@ parse3_scan(struct parser_params *p, int kind, p3_value_t raw)
     }
     case tBACK_REF: {
         pm_back_reference_read_node_t *n = NEW_PM_NODE(back_reference_read, BACK_REFERENCE_READ, loc);
-        n->name = p3_name(q, raw);
+        n->name = p3_text_name(q, raw);
         return P3_WRAP(n);
     }
     default:
@@ -12664,7 +12543,7 @@ p3_match_write(struct parser_params *p, pm_call_node_t *call)
         if (!rb_is_local_id(id) ||
             (rb_reserved_word(p3_text_ptr(name), (unsigned int)p3_text_size(name)) && !lvar_defined(p, id)))
             continue;
-        pm_constant_id_t constant = p3_name(q, name);
+        pm_constant_id_t constant = p3_text_name(q, name);
         bool duplicate = false;
         for (uint32_t j = 0; j < node->targets.size; j++)
             if (((pm_local_variable_target_node_t *)node->targets.nodes[j])->name == constant) {
@@ -12873,14 +12752,7 @@ parse3_lambda_parameters(struct parser_params *p, p3_value_t parameters, p3_valu
     n->parameters = (pm_parameters_node_t *)p3_node(parameters);
     if (p3_empty_parameters(n->parameters))
         n->parameters = NULL;
-    if (p3_sequence_p(locals))
-        for (long i = 0; i < p3_sequence_size(locals); i++) {
-            p3_value_t name = p3_sequence_at(locals, i);
-            pm_block_local_variable_node_t *local =
-                NEW_PM_NODE(block_local_variable, BLOCK_LOCAL_VARIABLE, p3_vloc(name));
-            local->name = p3_name(q, name);
-            pm_node_list_append(q->arena, &n->locals, &local->base);
-        }
+    n->locals = p3_list(q, locals);
     return P3_WRAP(n);
 }
 
@@ -13046,7 +12918,7 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         if (length && pm_constant_start(name)[length - 1] != '=') {
             p3_value_t setter = p3_text_new(q, (const char *)pm_constant_start(name), length);
             p3_text_cat(q, setter, "=");
-            n->name = p3_name(q, setter);
+            n->name = p3_text_name(q, setter);
         }
         break;
     }
@@ -13310,11 +13182,56 @@ new_no_keywords(struct parser_params *p, const YYLTYPE *location, const YYLTYPE 
 }
 
 static pm_node_t *
-assignable(struct parser_params *p, struct p3_token *token, const YYLTYPE *location)
+new_required_arg(struct parser_params *p, ID id, const YYLTYPE *location)
+{
+    if (!id) return NULL;
+    struct parse3_data *q = p->prism;
+    pm_required_parameter_node_t *node = NEW_PM_NODE(required_parameter, REQUIRED_PARAMETER, p3_loc(q, location));
+    node->name = p3_name(q, id);
+    return &node->base;
+}
+
+static pm_node_t *
+new_block_local(struct parser_params *p, ID id, const YYLTYPE *location)
+{
+    if (!id) return NULL;
+    struct parse3_data *q = p->prism;
+    pm_block_local_variable_node_t *node = NEW_PM_NODE(block_local_variable, BLOCK_LOCAL_VARIABLE, p3_loc(q, location));
+    node->name = p3_name(q, id);
+    return &node->base;
+}
+
+static pm_node_t *
+new_label(struct parser_params *p, ID id, const YYLTYPE *location)
+{
+    struct parse3_data *q = p->prism;
+    pm_location_t loc = p3_loc(q, location);
+    pm_symbol_node_t *node = NEW_PM_NODE(symbol, SYMBOL, loc);
+    const char *name = rb_id2name(id);
+    size_t length = strlen(name);
+    pm_string_init(&node->unescaped, pm_arena_memdup(q->arena, name, length, 1), length);
+    node->content_loc = (pm_location_t){loc.start, loc.length - 1};
+    node->closing_loc = (pm_location_t){loc.start + loc.length - 1, 1};
+    return &node->base;
+}
+
+static pm_node_t *
+new_pinned_variable(struct parser_params *p, ID id, const YYLTYPE *location,
+                    const YYLTYPE *operator, const YYLTYPE *name_location)
+{
+    struct parse3_data *q = p->prism;
+    pm_pinned_variable_node_t *node = NEW_PM_NODE(pinned_variable, PINNED_VARIABLE, p3_loc(q, location));
+    node->variable = p3_read(p, id, false, true, p3_loc(q, name_location));
+    node->operator_loc = p3_loc(q, operator);
+    return &node->base;
+}
+
+static pm_node_t *
+assignable(struct parser_params *p, ID id, const YYLTYPE *location)
 {
     const char *error = NULL;
-    if (token) {
-        switch (token->kind) {
+    if (id) {
+        switch (id) {
           case keyword_self: error = "Can't change the value of self"; break;
           case keyword_nil: error = "Can't assign to nil"; break;
           case keyword_true: error = "Can't assign to true"; break;
@@ -13322,8 +13239,8 @@ assignable(struct parser_params *p, struct p3_token *token, const YYLTYPE *locat
           case keyword__FILE__: error = "Can't assign to __FILE__"; break;
           case keyword__LINE__: error = "Can't assign to __LINE__"; break;
           case keyword__ENCODING__: error = "Can't assign to __ENCODING__"; break;
-          case tCONSTANT:
-            if (p->ctxt.in_def) error = "dynamic constant assignment";
+          default:
+            if (is_const_id(id) && p->ctxt.in_def) error = "dynamic constant assignment";
             break;
         }
     }
@@ -13336,29 +13253,19 @@ assignable(struct parser_params *p, struct p3_token *token, const YYLTYPE *locat
         struct parse3_data *q = p->prism;
         return (pm_node_t *)(NEW_PM_NODE(error_recovery, ERROR_RECOVERY, p3_loc(q, location)));
     }
-    return p3_to_node(p3_read(p, p3_from_token(token), true, false, p3_loc(p->prism, location)));
+    return p3_read(p, id, true, false, p3_loc(p->prism, location));
 }
 
 static pm_node_t *
-gettable(struct parser_params *p, struct p3_token *token, const YYLTYPE *location)
+gettable(struct parser_params *p, ID id, const YYLTYPE *location)
 {
-    struct parse3_data *q = p->prism;
-    pm_location_t loc = p3_loc(q, location);
-    bool pinned = loc.length && RSTRING_PTR(q->source)[loc.start] == '^';
-    p3_value_t value = p3_read(p, p3_from_token(token), false, pinned, (pm_location_t){0});
-    if (pinned) {
-        pm_pinned_variable_node_t *n = NEW_PM_NODE(pinned_variable, PINNED_VARIABLE, loc);
-        n->variable = p3_node(value);
-        n->operator_loc = (pm_location_t){loc.start, 1};
-        return (pm_node_t *)n;
-    }
-    return p3_to_node(value);
+    return p3_read(p, id, false, false, p3_loc(p->prism, location));
 }
 
 static pm_node_t *
-new_vcall(struct parser_params *p, struct p3_token *token, const YYLTYPE *location)
+new_vcall(struct parser_params *p, ID id, const YYLTYPE *location)
 {
-    return p3_to_node(p3_read(p, p3_from_token(token), false, true, (pm_location_t){0}));
+    return p3_read(p, id, false, true, p3_loc(p->prism, location));
 }
 
 static void
@@ -13558,11 +13465,11 @@ new_bodystmt(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_value, 
 }
 
 static pm_node_t *
-new_fcall(struct parser_params *p, struct p3_token *name_value, const YYLTYPE *location)
+new_fcall(struct parser_params *p, ID name_value, const YYLTYPE *location)
 {
     struct parse3_data *q = p->prism;
-    pm_call_node_t *n = NEW_PM_NODE(call, CALL, p3_vloc(p3_from_token(name_value)));
-    n->name = p3_name(q, p3_from_token(name_value));
+    pm_call_node_t *n = NEW_PM_NODE(call, CALL, p3_loc(q, location));
+    n->name = p3_name(q, name_value);
     n->message_loc = n->base.location;
     n->base.flags = PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
     return (pm_node_t *)n;
@@ -13682,7 +13589,7 @@ call_bin_op(struct parser_params *p, pm_node_t *lhs, ID id, pm_node_t *rhs, cons
 
     pm_call_node_t *n = NEW_PM_NODE(call, CALL, p3_join(left->location, right->location));
     n->receiver = left;
-    n->name = p3_name(q, p3_id(id));
+    n->name = p3_name(q, id);
     n->arguments = p3_args(q, p3_from_node(rhs));
     n->message_loc = op_loc;
     if (id == rb_intern_const("=~"))
@@ -13717,22 +13624,22 @@ const_decl(struct parser_params *p, pm_node_t *node, const YYLTYPE *location)
 }
 
 static pm_node_t *
-new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *parent, struct p3_token *name,
-              const YYLTYPE *location, const YYLTYPE *delimiter)
+new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *parent, ID name,
+              const YYLTYPE *location, const YYLTYPE *delimiter, const YYLTYPE *name_location)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
     bool path = (kind == P3_TOP_CONST_REF) || (kind == P3_TOP_CONST_FIELD) || (kind == P3_CONST_PATH_REF) || (kind == P3_CONST_PATH_FIELD);
     bool target = (kind == P3_TOP_CONST_FIELD) || (kind == P3_CONST_PATH_FIELD);
     if (!path)
-        return p3_to_node(p3_read(p, p3_from_token(name), false, false, (pm_location_t){0}));
+        return p3_read(p, name, false, false, p3_loc(q, name_location));
     pm_constant_path_node_t *n = NEW_PM_NODE(constant_path, CONSTANT_PATH, loc);
     n->parent = parent;
-    n->name = p3_name(q, p3_from_token(name));
-    n->name_loc = p3_vloc(p3_from_token(name));
+    n->name = p3_name(q, name);
+    n->name_loc = p3_loc(q, name_location);
     n->delimiter_loc = p3_loc(q, delimiter);
     n->base.location = p3_join(n->parent ? n->parent->location : n->delimiter_loc, n->name_loc);
-    if (target && !rb_is_const_id(p3_text_intern(p3_from_token(name)))) {
+    if (target && !rb_is_const_id(name)) {
         pm_call_target_node_t *call = NEW_PM_NODE(call_target, CALL_TARGET, n->base.location);
         call->receiver = n->parent;
         call->name = n->name;
@@ -13748,14 +13655,15 @@ new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *p
 }
 
 static pm_node_t *
-new_call(struct parser_params *p, pm_node_t *receiver, struct p3_token *operator, struct p3_token *name, struct p3_sequence *arguments, const YYLTYPE *location)
+new_call(struct parser_params *p, pm_node_t *receiver, ID operator, ID name, struct p3_sequence *arguments,
+         const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
-    pm_call_node_t *n = p3_call(q, receiver, name ? p3_from_token(name) : p3_id(idCall), p3_from_sequence(arguments), loc);
-    if (operator) n->call_operator_loc = operator->location;
-    if (n->call_operator_loc.length == 2 &&
-        memcmp(RSTRING_PTR(q->source) + n->call_operator_loc.start, "&.", 2) == 0)
+    pm_call_node_t *n = p3_call(q, receiver, name ? name : idCall, p3_from_sequence(arguments), loc);
+    n->message_loc = p3_loc(q, name_location);
+    n->call_operator_loc = p3_loc(q, operator_location);
+    if (operator == idANDDOT)
         n->base.flags |= PM_CALL_NODE_FLAGS_SAFE_NAVIGATION;
     if (n->message_loc.length)
         n->base.location = p3_join(
@@ -13768,18 +13676,19 @@ new_call(struct parser_params *p, pm_node_t *receiver, struct p3_token *operator
 }
 
 static pm_node_t *
-new_field(struct parser_params *p, pm_node_t *receiver_value, struct p3_token *operator, struct p3_token *name_value, const YYLTYPE *location)
+new_field(struct parser_params *p, pm_node_t *receiver_value, ID operator, ID name_value,
+          const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
     pm_call_target_node_t *n = NEW_PM_NODE(call_target, CALL_TARGET, loc);
     n->receiver = receiver_value;
-    n->name = p3_name(q, p3_from_token(name_value));
-    n->message_loc = p3_vloc(p3_from_token(name_value));
-    n->call_operator_loc = p3_vloc(p3_from_token(operator));
+    n->name = p3_name(q, name_value);
+    n->message_loc = p3_loc(q, name_location);
+    n->call_operator_loc = p3_loc(q, operator_location);
     if (n->receiver && n->receiver->type == PM_SELF_NODE)
         n->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
-    if (p3_text_size(p3_from_token(operator)) == 2 && memcmp(p3_text_ptr(p3_from_token(operator)), "&.", 2) == 0)
+    if (operator == idANDDOT)
         n->base.flags |= PM_CALL_NODE_FLAGS_SAFE_NAVIGATION;
     return (pm_node_t *)n;
 }
@@ -13809,7 +13718,7 @@ new_aref(struct parser_params *p, enum p3_aref_kind kind, pm_node_t *receiver, s
             n->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
         return (pm_node_t *)n;
     }
-    pm_call_node_t *n = p3_call(q, receiver, p3_id(rb_intern_const("[]")), p3_from_sequence(arguments), loc);
+    pm_call_node_t *n = p3_call(q, receiver, idAREF, p3_from_sequence(arguments), loc);
     n->opening_loc = left;
     n->closing_loc = right;
     n->message_loc = p3_join(left, right);
@@ -13940,13 +13849,10 @@ new_assoc(struct parser_params *p, p3_value_t key_value, pm_node_t *value_value,
     n->value = value_value;
     if (!n->value && n->key->type == PM_SYMBOL_NODE) {
         pm_symbol_node_t *key = (pm_symbol_node_t *)n->key;
-        p3_value_t text = p3_text_new(q, (const char *)pm_string_source(&key->unescaped),
-                                pm_string_length(&key->unescaped));
-        text.token->location.start = key->content_loc.start;
-        if (rb_is_const_id(p3_text_intern(text)))
-            text.token->kind = tCONSTANT;
+        ID id = rb_intern3((const char *)pm_string_source(&key->unescaped),
+                           pm_string_length(&key->unescaped), p->enc);
         pm_implicit_node_t *implicit = NEW_PM_NODE(implicit, IMPLICIT, key->base.location);
-        implicit->value = p3_node(p3_read(p, text, false, true, (pm_location_t){0}));
+        implicit->value = p3_read(p, id, false, true, key->content_loc);
         if (implicit->value)
             implicit->value->location = key->base.location;
         n->value = &implicit->base;
@@ -14236,8 +14142,7 @@ call_uni_op(struct parser_params *p, ID operator, pm_node_t *operand, const YYLT
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
     pm_node_t *value = p3_as_node(p, parse3_value(p, p3_from_node(operand)));
-    p3_value_t name = p3_id(operator);
-    const char *op = p3_text_ptr(name);
+    const char *op = rb_id2name(operator);
     pm_node_t *number =
         value && value->type == PM_IMAGINARY_NODE ? ((pm_imaginary_node_t *)value)->numeric : value;
     if (strcmp(op, "-@") == 0 && value->location.start == loc.start + 1 && number &&
@@ -14260,7 +14165,7 @@ call_uni_op(struct parser_params *p, ID operator, pm_node_t *operand, const YYLT
     if (strcmp(op, "not") == 0 || strcmp(op, "!") == 0)
         p3_predicate(p, value, COND_IN_OP, true);
     pm_call_node_t *n =
-        p3_call(q, value, strcmp(op, "not") == 0 ? p3_id(rb_intern_const("!")) : p3_id(operator), P3_NONE, loc);
+        p3_call(q, value, operator == idNOT ? '!' : operator, P3_NONE, loc);
     if (!value && strcmp(op, "not") == 0) {
         pm_parentheses_node_t *empty = NEW_PM_NODE(parentheses, PARENTHESES, loc);
         empty->opening_loc = p3_loc(q, opening);
@@ -14495,27 +14400,19 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
 }
 
 static pm_node_t *
-new_symbol(struct parser_params *p, p3_value_t name_value, const YYLTYPE *location, const YYLTYPE *opening)
+new_symbol(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *opening,
+           const YYLTYPE *name_location)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
-    if (p3_node(name_value))
-        return p3_to_node(name_value);
+    const char *name = rb_id2name(name_value);
+    if (!name) return (pm_node_t *)NEW_PM_NODE(error_recovery, ERROR_RECOVERY, loc);
     pm_symbol_node_t *n = NEW_PM_NODE(symbol, SYMBOL, loc);
-    p3_value_t token = name_value;
-    if (p3_id_p(token))
-        token = p3_id_text(token);
-    if (p3_text_p(token)) {
-        const uint8_t *copy = pm_arena_memdup(q->arena, p3_text_ptr(token), p3_text_size(token), 1);
-        size_t length = p3_text_size(token);
-        if (length == 2 && p3_text_ptr(token)[1] == '@' &&
-            (p3_text_ptr(token)[0] == '!' || p3_text_ptr(token)[0] == '~'))
-            length--;
-        pm_string_init(&n->unescaped, copy, length);
-        n->content_loc = p3_vloc(token);
-    }
+    size_t length = strlen(name);
+    pm_string_init(&n->unescaped, pm_arena_memdup(q->arena, name, length, 1), length);
+    n->content_loc = p3_loc(q, name_location);
     n->opening_loc = p3_loc(q, opening);
-    return (pm_node_t *)n;
+    return &n->base;
 }
 
 static pm_visit_result_t
@@ -14568,7 +14465,7 @@ new_dvar(struct parser_params *p, pm_node_t *variable, const YYLTYPE *location, 
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
     pm_embedded_variable_node_t *n = NEW_PM_NODE(embedded_variable, EMBEDDED_VARIABLE, loc);
-    n->variable = variable ? variable : p3_node(p3_read(p, p3_from_node(variable), false, false, (pm_location_t){0}));
+    n->variable = variable;
     n->operator_loc = p3_loc(q, operator);
     return (pm_node_t *)n;
 }
@@ -14835,32 +14732,34 @@ new_defined(struct parser_params *p, pm_node_t *value, const YYLTYPE *location, 
 }
 
 static pm_node_t *
-new_opt_arg(struct parser_params *p, struct p3_token *name, pm_node_t *value, const YYLTYPE *operator, const YYLTYPE *location)
+new_opt_arg(struct parser_params *p, ID name, pm_node_t *value,
+            const YYLTYPE *operator, const YYLTYPE *location, const YYLTYPE *name_location)
 {
     struct parse3_data *q = p->prism;
     pm_optional_parameter_node_t *node = NEW_PM_NODE(optional_parameter, OPTIONAL_PARAMETER, p3_loc(q, location));
-    node->name = pm_parser_constant_insert(q->parser, (const uint8_t *)name->bytes, name->length);
-    node->name_loc = name->location;
+    node->name = p3_name(q, name);
+    node->name_loc = p3_loc(q, name_location);
     node->operator_loc = p3_loc(q, operator);
     node->value = value;
     return &node->base;
 }
 
 static pm_node_t *
-new_kw_arg(struct parser_params *p, struct p3_token *name, pm_node_t *value, const YYLTYPE *location)
+new_kw_arg(struct parser_params *p, ID name, pm_node_t *value,
+           const YYLTYPE *location, const YYLTYPE *name_location)
 {
     struct parse3_data *q = p->prism;
-    pm_constant_id_t id = pm_parser_constant_insert(q->parser, (const uint8_t *)name->bytes, name->length - 1);
+    pm_constant_id_t id = p3_name(q, name);
     if (value) {
         pm_optional_keyword_parameter_node_t *node = NEW_PM_NODE(optional_keyword_parameter, OPTIONAL_KEYWORD_PARAMETER, p3_loc(q, location));
         node->name = id;
-        node->name_loc = name->location;
+        node->name_loc = p3_loc(q, name_location);
         node->value = value;
         return &node->base;
     }
-    pm_required_keyword_parameter_node_t *node = NEW_PM_NODE(required_keyword_parameter, REQUIRED_KEYWORD_PARAMETER, name->location);
+    pm_required_keyword_parameter_node_t *node = NEW_PM_NODE(required_keyword_parameter, REQUIRED_KEYWORD_PARAMETER, p3_loc(q, name_location));
     node->name = id;
-    node->name_loc = name->location;
+    node->name_loc = p3_loc(q, name_location);
     return &node->base;
 }
 
@@ -14893,45 +14792,47 @@ new_args(struct parser_params *p, struct p3_sequence *pre, struct p3_sequence *o
 }
 
 static pm_node_t *
-new_rest_arg(struct parser_params *p, struct p3_token *name_value, const YYLTYPE *location, const YYLTYPE *operator)
+new_rest_arg(struct parser_params *p, ID name_value,
+             const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
     pm_rest_parameter_node_t *n = NEW_PM_NODE(rest_parameter, REST_PARAMETER, loc);
-    n->name = p3_name(q, p3_from_token(name_value));
-    n->name_loc = p3_vloc(p3_from_token(name_value));
+    n->name = p3_name(q, name_value);
+    n->name_loc = p3_loc(q, name_location);
     n->operator_loc = p3_loc(q, operator);
     return (pm_node_t *)n;
 }
 
 static pm_node_t *
-new_kwrest_arg(struct parser_params *p, struct p3_token *name_value, const YYLTYPE *location, const YYLTYPE *operator)
+new_kwrest_arg(struct parser_params *p, ID name_value,
+               const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
     pm_keyword_rest_parameter_node_t *n = NEW_PM_NODE(keyword_rest_parameter, KEYWORD_REST_PARAMETER, loc);
-    n->name = p3_name(q, p3_from_token(name_value));
-    n->name_loc = p3_vloc(p3_from_token(name_value));
+    n->name = p3_name(q, name_value);
+    n->name_loc = p3_loc(q, name_location);
     n->operator_loc = p3_loc(q, operator);
     return (pm_node_t *)n;
 }
 
 static pm_node_t *
-new_block_arg(struct parser_params *p, p3_value_t name_value, const YYLTYPE *location, const YYLTYPE *operator,
-              const YYLTYPE *keyword)
+new_block_arg(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *operator,
+              const YYLTYPE *name_location)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
-    if (p3_id_p(name_value) && p3_id_get(name_value) == rb_intern_const("nil")) {
+    if (name_value == idNil) {
         pm_no_block_parameter_node_t *n = NEW_PM_NODE(no_block_parameter, NO_BLOCK_PARAMETER, loc);
         n->operator_loc = p3_loc(q, operator);
-        n->keyword_loc = p3_loc(q, keyword);
+        n->keyword_loc = p3_loc(q, name_location);
         return (pm_node_t *)n;
     }
     {
         pm_block_parameter_node_t *n = NEW_PM_NODE(block_parameter, BLOCK_PARAMETER, loc);
         n->name = p3_name(q, name_value);
-        n->name_loc = p3_vloc(name_value);
+        n->name_loc = p3_loc(q, name_location);
         n->operator_loc = p3_loc(q, operator);
         return (pm_node_t *)n;
     }
@@ -14958,14 +14859,7 @@ new_block_parameters(struct parser_params *p, pm_node_t *parameters, struct p3_s
         n->parameters = NULL;
     n->opening_loc = p3_loc(q, opening);
     n->closing_loc = p3_loc(q, closing);
-    if (locals)
-        for (long i = 0; i < p3_sequence_size(p3_from_sequence(locals)); i++) {
-            p3_value_t name = p3_sequence_at(p3_from_sequence(locals), i);
-            pm_block_local_variable_node_t *arg =
-                NEW_PM_NODE(block_local_variable, BLOCK_LOCAL_VARIABLE, p3_vloc(name));
-            arg->name = p3_name(q, name);
-            pm_node_list_append(q->arena, &n->locals, &arg->base);
-        }
+    n->locals = p3_list(q, p3_from_sequence(locals));
     return (pm_node_t *)n;
 }
 
@@ -15017,11 +14911,14 @@ new_lambda(struct parser_params *p, pm_node_t *parameters_value, pm_node_t *body
 }
 
 static struct def_head *
-new_def_head(struct parser_params *p, pm_node_t *receiver, struct p3_token *operator, struct p3_token *name,
-             struct lex_context ctxt, const YYLTYPE *keyword)
+new_def_head(struct parser_params *p, pm_node_t *receiver, ID name,
+             struct lex_context ctxt, const YYLTYPE *keyword, const YYLTYPE *operator_location, const YYLTYPE *name_location)
 {
     struct def_head *head = PM_ARENA_ALLOC(p->prism->arena, struct def_head);
-    *head = (struct def_head){receiver, name, operator, ctxt, *keyword};
+    *head = (struct def_head){
+        .receiver = receiver, .name = name, .ctxt = ctxt, .keyword_loc = *keyword,
+        .operator_loc = operator_location ? *operator_location : NULL_LOC, .name_loc = *name_location
+    };
     return head;
 }
 
@@ -15034,9 +14931,9 @@ new_defn(struct parser_params *p, struct def_head *head, pm_node_t *parameters, 
     pm_def_node_t *node = NEW_PM_NODE(def, DEF, loc);
     p->ctxt.in_argdef = head->ctxt.in_argdef;
     node->receiver = head->receiver;
-    node->name = p3_name(q, p3_from_token(head->name));
-    node->name_loc = head->name->location;
-    node->operator_loc = head->operator ? head->operator->location : (pm_location_t){0};
+    node->name = p3_name(q, head->name);
+    node->name_loc = p3_loc(q, &head->name_loc);
+    node->operator_loc = p3_loc(q, &head->operator_loc);
     node->parameters = (pm_parameters_node_t *)parameters;
     if (p3_empty_parameters(node->parameters)) node->parameters = NULL;
     node->body = body && body->type == PM_BEGIN_NODE ? body : (pm_node_t *)p3_statements(q, p3_from_node(body));
@@ -15044,7 +14941,7 @@ new_defn(struct parser_params *p, struct def_head *head, pm_node_t *parameters, 
     node->end_keyword_loc = endless ? (pm_location_t){0} : p3_loc(q, ending);
     p3_delimiters(q, p3_from_node(parameters), &node->lparen_loc, &node->rparen_loc);
     if (endless) {
-        endless_method_name(p, p3_text_intern(p3_from_token(head->name)), location);
+        endless_method_name(p, head->name, location);
         node->equal_loc = p3_loc(q, ending);
     }
     return &node->base;
@@ -15149,14 +15046,14 @@ new_alias(struct parser_params *p, pm_node_t *new_name, pm_node_t *old_name, con
 }
 
 static pm_node_t *
-new_valias(struct parser_params *p, struct p3_token *new_name, p3_value_t old_name, const YYLTYPE *location,
-           const YYLTYPE *keyword)
+new_valias(struct parser_params *p, ID new_name, pm_node_t *old_name, const YYLTYPE *location,
+           const YYLTYPE *keyword, const YYLTYPE *name_location)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
     pm_alias_global_variable_node_t *n = NEW_PM_NODE(alias_global_variable, ALIAS_GLOBAL_VARIABLE, loc);
-    n->new_name = p3_as_node(p, p3_from_token(new_name));
-    n->old_name = p3_as_node(p, old_name);
+    n->new_name = gettable(p, new_name, name_location);
+    n->old_name = old_name;
     n->keyword_loc = p3_loc(q, keyword);
     return (pm_node_t *)n;
 }
@@ -15456,20 +15353,17 @@ new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *ele
 
 
 static pm_node_t *
-new_op_assign(struct parser_params *p, pm_node_t *lhs, struct p3_token *operator_value, pm_node_t *rhs, enum rb_parser_shareability shareability, const YYLTYPE *location)
+new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_node_t *rhs, enum rb_parser_shareability shareability,
+              const YYLTYPE *location, const YYLTYPE *operator_location)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
     pm_node_t *target = lhs;
     if (!target)
         rb_raise(rb_eSyntaxError, "parse3.y: missing assignment target");
-    p3_value_t text = p3_id_p(p3_from_token(operator_value)) ? p3_id_text(p3_from_token(operator_value)) : p3_text_dup(q, p3_from_token(operator_value));
-    const char *op = p3_text_ptr(text);
-    bool conjunction = strcmp(op, "&&=") == 0, disjunction = strcmp(op, "||=") == 0;
-    pm_location_t op_loc = p3_vloc(p3_from_token(operator_value));
-    if (p3_text_size(text) && p3_text_ptr(text)[p3_text_size(text) - 1] == '=')
-        p3_text_resize(text, p3_text_size(text) - 1);
-    pm_constant_id_t binary = p3_name(q, text);
+    bool conjunction = operator_value == tANDOP, disjunction = operator_value == tOROP;
+    pm_location_t op_loc = p3_loc(q, operator_location);
+    pm_constant_id_t binary = p3_name(q, operator_value);
     pm_node_t *value = rhs;
     switch (target->type) {
     case PM_LOCAL_VARIABLE_TARGET_NODE: {
@@ -15671,7 +15565,7 @@ new_op_assign(struct parser_params *p, pm_node_t *lhs, struct p3_token *operator
         const pm_constant_t *c = pm_parser_constant_at(q->parser, pm_constant_id_index(t->name));
         p3_value_t name = p3_text_new(q, (const char *)pm_constant_start(c), pm_constant_length(c));
         p3_text_cat(q, name, "=");
-        pm_constant_id_t setter = p3_name(q, name);
+        pm_constant_id_t setter = p3_text_name(q, name);
         if (conjunction) {
             pm_call_and_write_node_t *n = NEW_PM_NODE(call_and_write, CALL_AND_WRITE, loc);
             n->receiver = t->receiver;

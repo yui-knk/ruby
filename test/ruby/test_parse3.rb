@@ -79,6 +79,25 @@ class TestParse3 < Test::Unit::TestCase
     end
   end
 
+  def test_method_name_ids
+    %w[| ^ & <=> == === =~ !~ > >= < <= != << >> + - * / % ** ! ~ !@ ~@ +@ -@ [] []= `
+       nil true false self __FILE__ __LINE__ __ENCODING__ class def end do in BEGIN END].each do |name|
+      assert_same_tree("def #{name}(*args); end; alias renamed #{name}; undef #{name}; :#{name}; obj.#{name}")
+    end
+  end
+
+  def test_identifier_ids_and_locations
+    [
+      'def self.名前(引数, 省略 = 引数, *残り, 必須:, 任意: 省略, **その他, &処理); ' \
+        '->(要素; 一時) { {必須:, 任意:} }; end',
+      'class C名前; C定数 = 1; @@変数 = 2; def 値; @変数 ||= @@変数; self&.値 += C定数; end; end',
+      'alias $新 $旧; alias $一致 $&; [$新, $一致, $~, $0]',
+      '名前 = 1; 名前 in ^名前; 名前 in {名前:}; obj&.名前(名前:); ::C名前::C定数'
+    ].each do |source|
+      assert_same_tree("# encoding: UTF-8\n#{source}")
+    end
+  end
+
   def test_locals
     ['a = 1; a', 'a = a', 'a = b = 1; b; a', 'a; a = 1; a',
      'a = 1; a = a + 2', 'a = 1; a(2)', 'foo(a = 1, a)',
