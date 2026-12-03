@@ -11,7 +11,6 @@
 
 %{
 
-
 #if !YYPURE
 # error needs pure parser
 #endif
@@ -960,7 +959,6 @@ pop_pvtbl(struct parser_params *p, st_table *tbl)
     p->pvtbl = tbl;
 }
 
-
 #define STRING_BUF_DEFAULT_LEN 16
 
 static void
@@ -1184,6 +1182,7 @@ p3_pattern_prepend(struct parser_params *p, p3_value_t pre_arg, p3_value_t pre_a
 
 #include "eventids1.h"
 #include "eventids2.h"
+
 extern const struct ripper_parser_ids ripper_parser_ids;
 extern const ID id_assoc;
 #define ERR_MESG() STR_NEW2(mesg)
@@ -1532,7 +1531,6 @@ rb_parser_is_ascii_string(struct parser_params *p, rb_parser_string_t *str)
 {
     return rb_parser_enc_str_coderange(p, str) == RB_PARSER_ENC_CODERANGE_7BIT;
 }
-
 
 static void
 rb_parser_str_modify(rb_parser_string_t *str)
@@ -2374,13 +2372,11 @@ k_END		: keyword_END lex_ctxt
                     {
                         $<ctxt>$ = $<ctxt>2;
                         p->ctxt.in_rescue = before_rescue;
-                        $$=$2;
+                        $$ = $2;
                     /*% ripper: $:2 %*/
                     };
 
-stmt		: keyword_alias[kw] fitem[new] {
-                        SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);
-                    } fitem[old]
+stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fitem[old]
                     {
                         $$ = new_alias(p, $new, $old, &@$, &@kw);
                     /*% ripper: alias!($:new, $:old) %*/
@@ -2585,11 +2581,7 @@ expr_value	: value_expr(expr)
                     }
                 ;
 
-expr_value_do	: {
-                        COND_PUSH(1);
-                    } expr_value do {
-                        COND_POP();
-                    }
+expr_value_do	: {COND_PUSH(1);} expr_value do {COND_POP();}
                     {
                         $$ = $2;
                         $<token_loc>$ = $<token_loc>do;
@@ -2936,9 +2928,7 @@ undef_list	: fitem
                         $$ = p3_to_sequence(p3_values(p, 1, p3_from_node($1)));
                     /*% ripper: rb_ary_new3(1, $:1) %*/
                     }
-                | undef_list ',' {
-                        SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);
-                    } fitem
+                | undef_list ',' {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fitem
                     {
                         $$ = p3_to_sequence(p3_sequence_push(p, p3_from_sequence($1), p3_from_node($4)));
                     /*% ripper: rb_ary_push($:1, $:4) %*/
@@ -3150,18 +3140,10 @@ endless_arg	: arg %prec modifier_rescue
                     }
                 ;
 
-relop		: '>'  {
-                        $$ = '>';
-                    }
-                | '<'  {
-                        $$ = '<';
-                    }
-                | tGEQ {
-                        $$ = idGE;
-                    }
-                | tLEQ {
-                        $$ = idLE;
-                    }
+relop		: '>'  {$$ = '>';}
+                | '<'  {$$ = '<';}
+                | tGEQ {$$ = idGE;}
+                | tLEQ {$$ = idLE;}
                 ;
 
 rel_expr	: arg relop arg   %prec '>'
@@ -3349,7 +3331,6 @@ command_args	:   {
                         if (lookahead) CMDARG_POP();
                         CMDARG_POP();
                         if (lookahead) CMDARG_PUSH(0);
-
                         $$ = $2;
                     /*% ripper: $:2 %*/
                     }
@@ -4032,9 +4013,7 @@ f_any_kwrest	: f_kwrest
                     }
                 ;
 
-f_eq		: {
-                        p->ctxt.in_argdef = 0;
-                    } '=' { @$ = @2; };
+f_eq		: {p->ctxt.in_argdef = 0;} '=' { @$ = @2; };
 
 block_args_tail	: args_tail_basic(primary_value, none)
                 ;
@@ -4480,7 +4459,7 @@ p_alt_begin	:   {
 p_lparen	: '(' p_pktbl
                     {
                         $<tbl>$ = $<tbl>2;
-                        $$=$2;
+                        $$ = $2;
                         @$ = @1;
                     /*% ripper: $:2 %*/
                     }
@@ -4489,7 +4468,7 @@ p_lparen	: '(' p_pktbl
 p_lbracket	: '[' p_pktbl
                     {
                         $<tbl>$ = $<tbl>2;
-                        $$=$2;
+                        $$ = $2;
                         @$ = @1;
                     /*% ripper: $:2 %*/
                     }
@@ -4716,7 +4695,7 @@ p_kw_label	: tLABEL
                     }
                 | tSTRING_BEG string_contents tLABEL_END
                     {
-                        $$=p3_from_node($2);
+                        $$ = p3_from_node($2);
                     /*% ripper: $:2 %*/
                     }
                 ;
@@ -5396,7 +5375,7 @@ f_arg_asgn	: f_norm_arg
 
 f_arg_item	: f_arg_asgn
                     {
-                        $$=p3_from_node(new_required_arg(p, $1, &@1));
+                        $$ = p3_from_node(new_required_arg(p, $1, &@1));
                     /*% ripper: $:1 %*/
                     }
                 | tLPAREN f_margs rparen
@@ -5641,7 +5620,7 @@ terms		: term
 
 none		: /* none */
                     {
-                        $$=P3_NONE;
+                        $$ = P3_NONE;
                     /*% ripper: Qnil %*/
                     }
                 ;
@@ -5913,7 +5892,6 @@ static inline void
 parser_show_error_line(struct parser_params *p, const YYLTYPE *yylloc)
 {
 }
-
 
 static struct vtable *
 vtable_alloc_gen(struct parser_params *p, int line, struct vtable *prev)
@@ -7341,7 +7319,6 @@ dedent_string(struct parser_params *p, rb_parser_string_t *string, int width)
     return i;
 }
 
-
 static int
 whole_match_p(struct parser_params *p, const char *eos, long len, int indent)
 {
@@ -8635,7 +8612,6 @@ parse_gvar(struct parser_params *p, const enum lex_state_e last_state)
     }
     return tGVAR;
 }
-
 
 static enum yytokentype
 parse_atmark(struct parser_params *p, const enum lex_state_e last_state)
@@ -10038,7 +10014,6 @@ local_pop(struct parser_params *p)
     COND_POP();
 }
 
-
 static bool
 numparam_name(struct parser_params *p, ID id)
 {
@@ -10180,7 +10155,6 @@ forwarding_arg_check(struct parser_params *p, ID arg, ID all, const char *var)
         compile_error(p, "anonymous %s parameter is also used within block", var);
     }
 }
-
 
 static const struct vtable *
 dyna_push(struct parser_params *p)
@@ -10603,7 +10577,6 @@ static VALUE
 ripper_dispatch0(struct parser_params *p, ID mid)
 {
     return rb_funcall(p->value, mid, 0);
-
 }
 
 static VALUE
@@ -10611,7 +10584,6 @@ ripper_dispatch1(struct parser_params *p, ID mid, VALUE a)
 {
     validate(a);
     return rb_funcall(p->value, mid, 1, a);
-
 }
 
 static VALUE
@@ -10620,7 +10592,6 @@ ripper_dispatch2(struct parser_params *p, ID mid, VALUE a, VALUE b)
     validate(a);
     validate(b);
     return rb_funcall(p->value, mid, 2, a, b);
-
 }
 
 static VALUE
@@ -10630,7 +10601,6 @@ ripper_dispatch3(struct parser_params *p, ID mid, VALUE a, VALUE b, VALUE c)
     validate(b);
     validate(c);
     return rb_funcall(p->value, mid, 3, a, b, c);
-
 }
 
 static VALUE
@@ -10641,7 +10611,6 @@ ripper_dispatch4(struct parser_params *p, ID mid, VALUE a, VALUE b, VALUE c, VAL
     validate(c);
     validate(d);
     return rb_funcall(p->value, mid, 4, a, b, c, d);
-
 }
 
 static VALUE
@@ -10653,7 +10622,6 @@ ripper_dispatch5(struct parser_params *p, ID mid, VALUE a, VALUE b, VALUE c, VAL
     validate(d);
     validate(e);
     return rb_funcall(p->value, mid, 5, a, b, c, d, e);
-
 }
 
 static VALUE
@@ -10667,7 +10635,6 @@ ripper_dispatch7(struct parser_params *p, ID mid, VALUE a, VALUE b, VALUE c, VAL
     validate(f);
     validate(g);
     return rb_funcall(p->value, mid, 7, a, b, c, d, e, f, g);
-
 }
 
 void
