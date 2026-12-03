@@ -3471,274 +3471,266 @@ primary		: inline_primary
             | backref
             | tFID[fid]
                 {
-                        pm_node_t *call = new_fcall(p, $fid, &@fid);
-                        struct p3_sequence *arguments = new_list(p, &@$);
-                        $$ = method_add_arg(p, call, arguments, &@$);
+                    pm_node_t *call = new_fcall(p, $fid, &@fid);
+                    struct p3_sequence *arguments = new_list(p, &@$);
+                    $$ = method_add_arg(p, call, arguments, &@$);
                 /*% ripper: method_add_arg!(fcall!($:fid), args_new!) %*/
-                    }
+                }
             | k_begin[kw]
                 {
-                        CMDARG_PUSH(0);
-                    }
+                    CMDARG_PUSH(0);
+                }
               bodystmt[body]
               k_end[k_end]
                 {
-                        CMDARG_POP();
-                        $$ = new_begin(p, $body, &@$, &@kw, NULL, &@k_end);
+                    CMDARG_POP();
+                    $$ = new_begin(p, $body, &@$, &@kw, NULL, &@k_end);
                 /*% ripper: begin!($:body) %*/
-                    }
-            | tLPAREN_ARG compstmt(stmts)[body] {
-                        SET_LEX_STATE(EXPR_ENDARG);
-                    } ')'
+                }
+            | tLPAREN_ARG compstmt(stmts)[body] {SET_LEX_STATE(EXPR_ENDARG);} ')'
                 {
-                        $$ = new_paren(p, $body, &@$, &@1, &@4);
+                    $$ = new_paren(p, $body, &@$, &@1, &@4);
                 /*% ripper: paren!($:body) %*/
-                    }
+                }
             | tLPAREN compstmt(stmts)[body] ')'
                 {
-                        $$ = new_paren(p, $body, &@$, &@1, &@3);
+                    $$ = new_paren(p, $body, &@$, &@1, &@3);
                 /*% ripper: paren!($:body) %*/
-                    }
+                }
             | primary_value[recv] tCOLON2[op] tCONSTANT[name]
                 {
-                        $$ = new_const_ref(p, P3_CONST_PATH_REF, $recv, $name, &@$, &@2, &@name);
+                    $$ = new_const_ref(p, P3_CONST_PATH_REF, $recv, $name, &@$, &@2, &@name);
                 /*% ripper: const_path_ref!($:recv, $:name) %*/
-                    }
+                }
             | tCOLON3[top] tCONSTANT[name]
                 {
-                        $$ = new_const_ref(p, P3_TOP_CONST_REF, NULL, $name, &@$, &@1, &@name);
+                    $$ = new_const_ref(p, P3_TOP_CONST_REF, NULL, $name, &@$, &@1, &@name);
                 /*% ripper: top_const_ref!($:name) %*/
-                    }
+                }
             | tLBRACK aref_args[args] ']'
                 {
-                        $$ = new_array(p, $args, &@$, &@1, &@3);
+                    $$ = new_array(p, $args, &@$, &@1, &@3);
                 /*% ripper: array!($:args) %*/
-                    }
+                }
             | tLBRACE assoc_list[list] '}'
                 {
-                        $$ = new_hash(p, P3_HASH, $list, &@$, &@1, &@3);
+                    $$ = new_hash(p, P3_HASH, $list, &@$, &@1, &@3);
                 /*% ripper: hash!($:list) %*/
-                    }
+                }
             | k_return[kw]
                 {
-                        $$ = new_return(p, NULL, &@$, &@kw);
+                    $$ = new_return(p, NULL, &@$, &@kw);
                 /*% ripper: return0! %*/
-                    }
+                }
             | k_yield[kw] '('[lpar] call_args[args] rparen[rpar]
                 {
-                        struct p3_sequence *parenthesized_arguments = arg_paren(p, p3_from_sequence($args), &@$, &@lpar, &@rpar);
-                        $$ = new_yield(p, parenthesized_arguments, &@$, &@kw);
+                    struct p3_sequence *parenthesized_arguments = arg_paren(p, p3_from_sequence($args), &@$, &@lpar, &@rpar);
+                    $$ = new_yield(p, parenthesized_arguments, &@$, &@kw);
                 /*% ripper: yield!(paren!($:args)) %*/
-                    }
+                }
             | k_yield[kw] '('[lpar] rparen[rpar]
                 {
-                        struct p3_sequence *arguments = new_list(p, &@$);
-                        struct p3_sequence *parenthesized_arguments = arg_paren(p, p3_from_sequence(arguments), &@$, &@lpar, &@rpar);
-                        $$ = new_yield(p, parenthesized_arguments, &@$, &@kw);
+                    struct p3_sequence *arguments = new_list(p, &@$);
+                    struct p3_sequence *parenthesized_arguments = arg_paren(p, p3_from_sequence(arguments), &@$, &@lpar, &@rpar);
+                    $$ = new_yield(p, parenthesized_arguments, &@$, &@kw);
                 /*% ripper: yield!(paren!(args_new!)) %*/
-                    }
+                }
             | k_yield[kw]
                 {
-                        $$ = new_yield(p, NULL, &@$, &@kw);
+                    $$ = new_yield(p, NULL, &@$, &@kw);
                 /*% ripper: yield0! %*/
-                    }
+                }
             | keyword_defined[kw] '\n'? '(' begin_defined[ctxt] expr[arg] rparen
                 {
-                        p->ctxt.in_defined = $<ctxt>ctxt.in_defined;
-                        p->ctxt.has_trailing_semicolon = $<ctxt>ctxt.has_trailing_semicolon;
-                        $$ = new_defined(p, $arg, &@$, &@kw, &@3, &@rparen);
+                    p->ctxt.in_defined = $<ctxt>ctxt.in_defined;
+                    p->ctxt.has_trailing_semicolon = $<ctxt>ctxt.has_trailing_semicolon;
+                    $$ = new_defined(p, $arg, &@$, &@kw, &@3, &@rparen);
                 /*% ripper: defined!($:arg) %*/
-                    }
+                }
             | keyword_not[kw] '(' expr[arg] rparen
                 {
-                        $$ = call_uni_op(p, idNOT, $arg, &@$, &@kw, &@2, &@rparen);
+                    $$ = call_uni_op(p, idNOT, $arg, &@$, &@kw, &@2, &@rparen);
                 /*% ripper: unary!(ID2VAL(idNOT), $:arg) %*/
-                    }
+                }
             | keyword_not[kw] '('[lpar] rparen
                 {
-                        $$ = call_uni_op(p, idNOT, NULL, &@$, &@kw, &@2, &@rparen);
+                    $$ = call_uni_op(p, idNOT, NULL, &@$, &@kw, &@2, &@rparen);
                 /*% ripper: unary!(ID2VAL(idNOT), Qnil) %*/
-                    }
+                }
             | fcall[call] brace_block[block]
                 {
-                        pm_node_t *call = new_fcall(p, $call, &@call);
-                        struct p3_sequence *arguments = new_list(p, &@$);
-                        pm_node_t *call_with_arguments = method_add_arg(p, call, arguments, &@$);
-                        $$ = method_add_block(p, call_with_arguments, $block, &@$);
+                    pm_node_t *call = new_fcall(p, $call, &@call);
+                    struct p3_sequence *arguments = new_list(p, &@$);
+                    pm_node_t *call_with_arguments = method_add_arg(p, call, arguments, &@$);
+                    $$ = method_add_block(p, call_with_arguments, $block, &@$);
                 /*% ripper: method_add_block!(method_add_arg!(fcall!($:call), args_new!), $:block) %*/
-                    }
+                }
             | method_call
             | method_call[call] brace_block[block]
                 {
-                        $$ = method_add_block(p, $call, $block, &@$);
+                    $$ = method_add_block(p, $call, $block, &@$);
                 /*% ripper: method_add_block!($:call, $:block) %*/
-                    }
+                }
             | lambda
             | k_if[kw] expr_value[cond] then[then]
               compstmt(stmts)[body]
               if_tail[tail]
               k_end[k_end]
                 {
-                        $$ = new_if(p, P3_IF, $cond, $body, $tail, &@$, &@kw, &$<token_loc>then, &@k_end);
+                    $$ = new_if(p, P3_IF, $cond, $body, $tail, &@$, &@kw, &$<token_loc>then, &@k_end);
                 /*% ripper: if!($:cond, $:body, $:tail) %*/
-                    }
+                }
             | k_unless[kw] expr_value[cond] then[then]
               compstmt(stmts)[body]
               opt_else[tail]
               k_end[k_end]
                 {
-                        $$ = new_unless(p, P3_UNLESS, $cond, $body, $tail, &@$, &@kw, &$<token_loc>then, &@k_end);
+                    $$ = new_unless(p, P3_UNLESS, $cond, $body, $tail, &@$, &@kw, &$<token_loc>then, &@k_end);
                 /*% ripper: unless!($:cond, $:body, $:tail) %*/
-                    }
+                }
             | k_while[kw] expr_value_do[cond]
               compstmt(stmts)[body]
               k_end[k_end]
                 {
-                        $$ = new_while(p, P3_WHILE, $cond, $body, &@$, &@kw, &$<token_loc>cond, &@k_end);
+                    $$ = new_while(p, P3_WHILE, $cond, $body, &@$, &@kw, &$<token_loc>cond, &@k_end);
                 /*% ripper: while!($:cond, $:body) %*/
-                    }
+                }
             | k_until[kw] expr_value_do[cond]
               compstmt(stmts)[body]
               k_end[k_end]
                 {
-                        $$ = new_while(p, P3_UNTIL, $cond, $body, &@$, &@kw, &$<token_loc>cond, &@k_end);
+                    $$ = new_while(p, P3_UNTIL, $cond, $body, &@$, &@kw, &$<token_loc>cond, &@k_end);
                 /*% ripper: until!($:cond, $:body) %*/
-                    }
+                }
             | k_case[k_case] expr_value[expr] terms?
                 {
 
-                    }[labels]<labels>
+                }[labels]<labels>
               case_body[body]
               k_end[k_end]
                 {
-                        $$ = new_case(p, $expr, $body, &@$, &@k_case, &@k_end);
+                    $$ = new_case(p, $expr, $body, &@$, &@k_case, &@k_end);
                 /*% ripper: case!($:expr, $:body) %*/
-                    }
+                }
             | k_case[k_case] terms?
                 {
 
-                    }[labels]<labels>
+                }[labels]<labels>
               case_body[body]
               k_end[k_end]
                 {
-                        $$ = new_case(p, NULL, $body, &@$, &@k_case, &@k_end);
+                    $$ = new_case(p, NULL, $body, &@$, &@k_case, &@k_end);
                 /*% ripper: case!(Qnil, $:body) %*/
-                    }
+                }
             | k_case[k_case] expr_value[expr] terms?
               p_case_body[body]
               k_end[k_end]
                 {
-                        $$ = new_case(p, $expr, $body, &@$, &@k_case, &@k_end);
+                    $$ = new_case(p, $expr, $body, &@$, &@k_case, &@k_end);
                 /*% ripper: case!($:expr, $:body) %*/
-                    }
+                }
             | k_for[k_for] for_var[for_var] keyword_in[keyword_in]
-              {
-                        COND_PUSH(1);
-                    } expr_value[expr_value] do[do] {
-                        COND_POP();
-                    }
+              {COND_PUSH(1);} expr_value[expr_value] do[do] {COND_POP();}
               compstmt(stmts)[compstmt]
               k_end[k_end]
                 {
-                        $$ = new_for(p, $for_var, $expr_value, $compstmt, &@$, &@k_for, &@keyword_in, &$<token_loc>do, &@k_end);
+                    $$ = new_for(p, $for_var, $expr_value, $compstmt, &@$, &@k_for, &@keyword_in, &$<token_loc>do, &@k_end);
                 /*% ripper: for!($:for_var, $:expr_value, $:compstmt) %*/
-                    }
+                }
             | k_class cpath superclass
                 {
-                        begin_definition("class", &@k_class, &@cpath);
-                    }
+                    begin_definition("class", &@k_class, &@cpath);
+                }
               bodystmt
               k_end
                 {
-                        local_pop(p);
-                        p->ctxt.in_class = $<ctxt>k_class.in_class;
-                        p->ctxt.cant_return = $<ctxt>k_class.cant_return;
-                        p->ctxt.shareable_constant_value = $<ctxt>k_class.shareable_constant_value;
-                        p->ctxt.in_rescue = $<ctxt>k_class.in_rescue;
-                        $$ = new_class(p, $cpath, $superclass, $bodystmt, &@$, &@k_class, &$<token_loc>superclass, &@k_end);
+                    local_pop(p);
+                    p->ctxt.in_class = $<ctxt>k_class.in_class;
+                    p->ctxt.cant_return = $<ctxt>k_class.cant_return;
+                    p->ctxt.shareable_constant_value = $<ctxt>k_class.shareable_constant_value;
+                    p->ctxt.in_rescue = $<ctxt>k_class.in_rescue;
+                    $$ = new_class(p, $cpath, $superclass, $bodystmt, &@$, &@k_class, &$<token_loc>superclass, &@k_end);
                 /*% ripper: class!($:cpath, $:superclass, $:bodystmt) %*/
-                    }
-            | k_class tLSHFT {
-
-                    } expr_value
+                }
+            | k_class tLSHFT {} expr_value
                 {
-                        p->ctxt.in_rescue = before_rescue;
-                        begin_definition("", &@k_class, &@tLSHFT);
-                    }
+                    p->ctxt.in_rescue = before_rescue;
+                    begin_definition("", &@k_class, &@tLSHFT);
+                }
               term
               bodystmt
               k_end
                 {
-                        local_pop(p);
-                        p->ctxt.in_def = $<ctxt>k_class.in_def;
-                        p->ctxt.in_class = $<ctxt>k_class.in_class;
-                        p->ctxt.cant_return = $<ctxt>k_class.cant_return;
-                        p->ctxt.shareable_constant_value = $<ctxt>k_class.shareable_constant_value;
-                        p->ctxt.in_rescue = $<ctxt>k_class.in_rescue;
-                        $$ = new_sclass(p, $expr_value, $bodystmt, &@$, &@k_class, &@tLSHFT, &@k_end);
+                    local_pop(p);
+                    p->ctxt.in_def = $<ctxt>k_class.in_def;
+                    p->ctxt.in_class = $<ctxt>k_class.in_class;
+                    p->ctxt.cant_return = $<ctxt>k_class.cant_return;
+                    p->ctxt.shareable_constant_value = $<ctxt>k_class.shareable_constant_value;
+                    p->ctxt.in_rescue = $<ctxt>k_class.in_rescue;
+                    $$ = new_sclass(p, $expr_value, $bodystmt, &@$, &@k_class, &@tLSHFT, &@k_end);
                 /*% ripper: sclass!($:expr_value, $:bodystmt) %*/
-                    }
+                }
             | k_module cpath
                 {
-                        begin_definition("module", &@k_module, &@cpath);
-                    }
+                    begin_definition("module", &@k_module, &@cpath);
+                }
               bodystmt
               k_end
                 {
-                        local_pop(p);
-                        p->ctxt.in_class = $<ctxt>k_module.in_class;
-                        p->ctxt.cant_return = $<ctxt>k_module.cant_return;
-                        p->ctxt.shareable_constant_value = $<ctxt>k_module.shareable_constant_value;
-                        p->ctxt.in_rescue = $<ctxt>k_module.in_rescue;
-                        $$ = new_module(p, $cpath, $bodystmt, &@$, &@k_module, &@k_end);
+                    local_pop(p);
+                    p->ctxt.in_class = $<ctxt>k_module.in_class;
+                    p->ctxt.cant_return = $<ctxt>k_module.cant_return;
+                    p->ctxt.shareable_constant_value = $<ctxt>k_module.shareable_constant_value;
+                    p->ctxt.in_rescue = $<ctxt>k_module.in_rescue;
+                    $$ = new_module(p, $cpath, $bodystmt, &@$, &@k_module, &@k_end);
                 /*% ripper: module!($:cpath, $:bodystmt) %*/
-                    }
+                }
             | defn_head[head]
               f_arglist[args]
                 {
-                        push_end_expect_token_locations(p, &@head.beg_pos);
-                    }
+                    push_end_expect_token_locations(p, &@head.beg_pos);
+                }
               bodystmt
               k_end
                 {
-                        local_pop(p);
-                        $$ = new_defn(p, $head, $args, $bodystmt, false, &@$, &@k_end);
+                    local_pop(p);
+                    $$ = new_defn(p, $head, $args, $bodystmt, false, &@$, &@k_end);
                 /*% ripper: def!($:head, $:args, $:bodystmt) %*/
-                    }
+                }
             | defs_head[head]
               f_arglist[args]
                 {
-                        push_end_expect_token_locations(p, &@head.beg_pos);
-                    }
+                    push_end_expect_token_locations(p, &@head.beg_pos);
+                }
               bodystmt
               k_end
                 {
-                        local_pop(p);
-                        $$ = new_defn(p, $head, $args, $bodystmt, false, &@$, &@k_end);
+                    local_pop(p);
+                    $$ = new_defn(p, $head, $args, $bodystmt, false, &@$, &@k_end);
                 /*% ripper: defs!(*$:head[0..2], $:args, $:bodystmt) %*/
-                    }
+                }
             | keyword_break[kw]
                 {
-                        struct p3_sequence *arguments = new_list(p, &@$);
-                        $$ = new_break(p, arguments, &@$, &@kw);
+                    struct p3_sequence *arguments = new_list(p, &@$);
+                    $$ = new_break(p, arguments, &@$, &@kw);
                 /*% ripper: break!(args_new!) %*/
-                    }
+                }
             | keyword_next[kw]
                 {
-                        struct p3_sequence *arguments = new_list(p, &@$);
-                        $$ = new_next(p, arguments, &@$, &@kw);
+                    struct p3_sequence *arguments = new_list(p, &@$);
+                    $$ = new_next(p, arguments, &@$, &@kw);
                 /*% ripper: next!(args_new!) %*/
-                    }
+                }
             | keyword_redo[kw]
                 {
-                        $$ = new_redo(p, &@$);
+                    $$ = new_redo(p, &@$);
                 /*% ripper: redo! %*/
-                    }
+                }
             | keyword_retry[kw]
                 {
-                        $$ = new_retry(p, &@$);
+                    $$ = new_retry(p, &@$);
                 /*% ripper: retry! %*/
-                    }
+                }
             ;
 
 primary_value	: value_expr(primary)
@@ -4071,8 +4063,8 @@ block_param	: args-list(primary_value, opt_args_tail(block_args_tail, none))
 opt_block_param_def	: none
                     | block_param_def
                         {
-                        p->command_start = TRUE;
-                    }
+                            p->command_start = TRUE;
+                        }
                     ;
 
 block_param_def	: '|' opt_block_param opt_bv_decl '|'
@@ -4816,7 +4808,7 @@ p_const 	: tCOLON3 cname
                    {
                         $$ = gettable(p, $1, &@$);
                     /*% ripper: var_ref!($:1) %*/
-                    }
+                   }
                 ;
 
 opt_rescue	: k_rescue exc_list exc_var then
