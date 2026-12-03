@@ -16,12 +16,14 @@
 typedef enum {
     RB_DEFAULT_PARSER_PARSE_Y,
     RB_DEFAULT_PARSER_PRISM,
+    RB_DEFAULT_PARSER_PARSE3,
 } ruby_default_parser_enum;
 
 ruby_default_parser_enum rb_ruby_default_parser(void);
 void rb_ruby_default_parser_set(ruby_default_parser_enum parser);
 
-#define rb_ruby_prism_p() (rb_ruby_default_parser() == RB_DEFAULT_PARSER_PRISM)
+#define rb_ruby_prism_p() (rb_ruby_default_parser() != RB_DEFAULT_PARSER_PARSE_Y)
+#define rb_ruby_parse3_p() (rb_ruby_default_parser() == RB_DEFAULT_PARSER_PARSE3)
 
 #ifdef UNIVERSAL_PARSER
 #define rb_encoding const void

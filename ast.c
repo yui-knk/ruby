@@ -285,6 +285,12 @@ iseq_compiled_by_prism_p(rb_execution_context_t *ec, VALUE self)
 }
 
 static VALUE
+iseq_compiled_by_parse3_p(rb_execution_context_t *ec, VALUE self)
+{
+    return RBOOL(ISEQ_BODY(rb_iseqw_to_iseq(self))->parse3);
+}
+
+static VALUE
 node_id_for_backtrace_location(rb_execution_context_t *ec, VALUE module, VALUE location)
 {
     int node_id;

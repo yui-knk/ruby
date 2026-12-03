@@ -10919,6 +10919,7 @@ pm_parse_process(pm_parse_result_t *result, pm_node_t *node, VALUE *script_lines
     scope_node->parser = parser;
     scope_node->source_hash = pm_source_hash(parser);
     scope_node->options = result->options;
+    scope_node->parse3 = result->parse3;
     scope_node->line_offsets = pm_parser_line_offsets(parser);
     scope_node->start_line = pm_parser_start_line(parser);
 
@@ -11126,9 +11127,17 @@ pm_parse_file(pm_parse_result_t *result, VALUE filepath, VALUE *script_lines)
     pm_options_stack_budget_init(result->options);
 
     result->parser = pm_parser_new(result->arena, pm_source_source(result->source), pm_source_length(result->source), result->options);
-    pm_node_t *node = pm_parse(result->parser);
+    pm_node_t *node;
+    VALUE error = Qnil;
+    if (result->parse3) {
+        error = rb_parse3_parse(result, &node);
+        if (!NIL_P(error)) return error;
+    }
+    else {
+        node = pm_parse(result->parser);
+    }
 
-    VALUE error = pm_parse_process(result, node, script_lines);
+    error = pm_parse_process(result, node, script_lines);
 
     // If we're parsing a filepath, then we need to potentially support the
     // SCRIPT_LINES__ constant, which can be a hash that has an array of lines
@@ -11187,9 +11196,17 @@ pm_parse_string(pm_parse_result_t *result, VALUE source, VALUE filepath, VALUE *
     pm_options_stack_budget_init(result->options);
 
     result->parser = pm_parser_new(result->arena, pm_source_source(result->source), pm_source_length(result->source), result->options);
-    pm_node_t *node = pm_parse(result->parser);
+    pm_node_t *node;
+    VALUE error = Qnil;
+    if (result->parse3) {
+        error = rb_parse3_parse(result, &node);
+        if (!NIL_P(error)) return error;
+    }
+    else {
+        node = pm_parse(result->parser);
+    }
 
-    VALUE error = pm_parse_process(result, node, script_lines);
+    error = pm_parse_process(result, node, script_lines);
 
     RB_GC_GUARD(source);
     RB_GC_GUARD(filepath);
@@ -11240,10 +11257,11 @@ pm_source_hash_matches(VALUE source, VALUE filepath, uint64_t source_hash)
  */
 bool
 pm_node_source_location(VALUE source, VALUE filepath, int start_line,
-                        int node_id, uint64_t source_hash, rb_code_location_t *location)
+                        int node_id, uint64_t source_hash, bool parse3, rb_code_location_t *location)
 {
     pm_parse_result_t result;
     pm_parse_result_init(&result);
+    result.parse3 = parse3;
 
     pm_options_line_set(result.options, start_line);
     VALUE error = pm_parse_string(&result, source, filepath, NULL);
@@ -11358,12 +11376,20 @@ pm_parse_stdin(pm_parse_result_t *result)
     pm_options_stack_budget_init(result->options);
 
     result->source = pm_source_stream_new((void *) rb_stdin, pm_parse_stdin_fgets, pm_parse_stdin_eof);
-    pm_node_t *node = pm_parse_stream(&result->parser, result->arena, result->source, result->options);
+    pm_node_t *node;
+    VALUE error = Qnil;
+    if (result->parse3) {
+        error = rb_parse3_parse_stream(result, &node);
+    }
+    else {
+        node = pm_parse_stream(&result->parser, result->arena, result->source, result->options);
+    }
 
     // When we're done parsing, we reset $. because we don't want the fact that
     // we went through an IO object to be visible to the user.
     rb_reset_argf_lineno(0);
 
+    if (!NIL_P(error)) return error;
     return pm_parse_process(result, node, NULL);
 }
 

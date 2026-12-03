@@ -1,5 +1,12 @@
 GEN  = $(srcdir)/tools/generate.rb
-SRC1 = $(top_srcdir)/parse.y
+RIPPER_PARSE_Y = $(top_srcdir)/parse.y
+SRC1 = $(RIPPER_PARSE_Y)
+ifneq ($(filter %/parse3.y parse3.y,$(SRC1)),)
+LOCAL_LIBS += $(topdir)/libparse3-prism.a
+$(TARGET_SO): $(topdir)/libparse3-prism.a
+$(topdir)/libparse3-prism.a:
+	$(MAKE) -C $(topdir) libparse3-prism.a
+endif
 SRC2 = $(srcdir)/eventids2.c
 LRAMA = $(BASERUBY) $(top_srcdir)/tool/lrama/exe/lrama
 
@@ -14,6 +21,12 @@ LRAMA = $(BASERUBY) $(top_srcdir)/tool/lrama/exe/lrama
 
 .SUFFIXES: .y
 
+.PHONY: check-parser-source
+.ripper-parse-y: check-parser-source
+	$(Q) $(RUBY) -e 'path, source = ARGV; File.write(path, source) unless File.exist?(path) && File.read(path) == source' $@ "$(SRC1)"
+
+ripper.y eventids1.c eventids1.h .eventids2-check: .ripper-parse-y
+
 src: ripper.c ripper_init.c eventids1.c eventids1.h eventids2table.c
 ripper.c ripper_init.c eventids1.c eventids1.h eventids2table.c: depend
 
@@ -26,9 +39,9 @@ ripper.o: ripper.c
 all: check
 static: check
 
-ripper.y: $(srcdir)/tools/preproc.rb $(srcdir)/tools/dsl.rb $(top_srcdir)/parse.y $(top_srcdir)/defs/id.def
-	$(ECHO) extracting $@ from $(top_srcdir)/parse.y
-	$(Q) $(RUBY) $(top_srcdir)/tool/id2token.rb $(top_srcdir)/parse.y | \
+ripper.y: $(srcdir)/tools/preproc.rb $(srcdir)/tools/dsl.rb $(SRC1) $(top_srcdir)/defs/id.def
+	$(ECHO) extracting $@ from $(SRC1)
+	$(Q) $(RUBY) $(top_srcdir)/tool/id2token.rb $(SRC1) | \
 	$(RUBY) $(srcdir)/tools/preproc.rb --output=$@ - ripper.y
 
 check: .eventids2-check

@@ -3,7 +3,9 @@ require "test/unit"
 require "tmpdir"
 
 class TestProcSyntaxTree < Test::Unit::TestCase
-  PRISM = RubyVM::InstructionSequence.compile("").to_a[4][:parser] == :prism
+  PARSER = RubyVM::InstructionSequence.compile("").to_a[4][:parser]
+  PRISM = PARSER == :prism
+  PARSE3 = PARSER == :"parse3.y"
 
   def with_loaded_file(source)
     pend "prism is not loadable in every box [Bug #22305]" if defined?(Ruby::Box) && Ruby::Box.enabled?
@@ -18,7 +20,9 @@ class TestProcSyntaxTree < Test::Unit::TestCase
   def test_method_ast
     with_loaded_file("def proc_ast_test_method = :ok\n") do
       node = method(:proc_ast_test_method).syntax_tree
-      if PRISM
+      if PARSE3
+        assert_nil node
+      elsif PRISM
         assert_equal :def_node, node.type
         assert_equal "def proc_ast_test_method = :ok", node.slice
       else
@@ -32,7 +36,9 @@ class TestProcSyntaxTree < Test::Unit::TestCase
   def test_proc_ast
     with_loaded_file("PROC_AST_TEST_PROC = proc { :ok }\n") do
       node = PROC_AST_TEST_PROC.syntax_tree
-      if PRISM
+      if PARSE3
+        assert_nil node
+      elsif PRISM
         assert_equal :block_node, node.type
         assert_equal "{ :ok }", node.slice
       else
@@ -59,7 +65,11 @@ class TestProcSyntaxTree < Test::Unit::TestCase
   def test_ignores_the_data_section
     with_loaded_file("def proc_ast_test_data = :ok\n__END__\noriginal\n") do |path|
       File.write(path, "def proc_ast_test_data = :ok\n__END__\nchanged\n")
-      refute_nil method(:proc_ast_test_data).syntax_tree
+      if PARSE3
+        assert_nil method(:proc_ast_test_data).syntax_tree
+      else
+        refute_nil method(:proc_ast_test_data).syntax_tree
+      end
     ensure
       Object.remove_method(:proc_ast_test_data)
     end
@@ -71,8 +81,13 @@ class TestProcSyntaxTree < Test::Unit::TestCase
       RubyVM.keep_script_lines = true
       eval("def proc_ast_test_eval_ksl = :ok\nPROC_AST_TEST_KSL = proc { :ok }\n", binding, "(eval-ksl)", 1)
 
-      refute_nil method(:proc_ast_test_eval_ksl).syntax_tree
-      refute_nil PROC_AST_TEST_KSL.syntax_tree
+      if RubyVM::InstructionSequence.compile("").to_a[4][:parser] == :"parse3.y"
+        assert_nil method(:proc_ast_test_eval_ksl).syntax_tree
+        assert_nil PROC_AST_TEST_KSL.syntax_tree
+      else
+        refute_nil method(:proc_ast_test_eval_ksl).syntax_tree
+        refute_nil PROC_AST_TEST_KSL.syntax_tree
+      end
     end;
   end
 
@@ -95,7 +110,11 @@ class TestProcSyntaxTree < Test::Unit::TestCase
       end
 
       assert_equal iseq.source_hash, loaded.source_hash
-      assert_equal (PRISM ? :program_node : :SCOPE), loaded.syntax_tree.type
+      if PARSE3
+        assert_nil loaded.syntax_tree
+      else
+        assert_equal (PRISM ? :program_node : :SCOPE), loaded.syntax_tree.type
+      end
     end
   end
 
@@ -107,7 +126,9 @@ class TestProcSyntaxTree < Test::Unit::TestCase
   def test_backtrace_location_syntax_tree
     with_loaded_file("def proc_ast_test_loc = caller_locations(0, 1).first\n") do
       node = proc_ast_test_loc.syntax_tree
-      if PRISM
+      if PARSE3
+        assert_nil node
+      elsif PRISM
         assert_equal :call_node, node.type
         assert_equal "caller_locations(0, 1)", node.slice
       else

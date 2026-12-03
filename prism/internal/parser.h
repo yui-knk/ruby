@@ -20,6 +20,9 @@
 #include "prism/line_offset_list.h"
 #include "prism/parser.h"
 
+/* Apply Ruby's -n/-p/-a/-l transformations to an already parsed program. */
+pm_statements_node_t *pm_parser_wrap_statements(pm_parser_t *, pm_statements_node_t *);
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

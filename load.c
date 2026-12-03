@@ -1044,6 +1044,7 @@ load_iseq_eval(rb_execution_context_t *ec, VALUE fname)
                 .error = Qnil,
             };
             pm_parse_result_init(&args.result);
+            args.result.parse3 = rb_ruby_parse3_p();
             args.result.node.coverage_enabled = 1;
 
             /* The parse result must be freed even if parsing or compiling

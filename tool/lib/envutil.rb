@@ -315,6 +315,10 @@ module EnvUtil
   module_function :invoke_ruby
 
   def current_parser
+    if defined?(RubyVM::InstructionSequence)
+      parser = RubyVM::InstructionSequence.of(method(:current_parser)).to_a[4][:parser]
+      return parser.to_s if parser
+    end
     features = RUBY_DESCRIPTION[%r{\)\K [-+*/%._0-9a-zA-Z\[\] ]*(?=\[[-+*/%._0-9a-zA-Z]+\]\z)}]
     features&.split&.include?("+PRISM") ? "prism" : "parse.y"
   end

@@ -1,0 +1,272 @@
+# frozen_string_literal: true
+require 'test/unit'
+require 'tempfile'
+require 'tmpdir'
+
+class TestParse3 < Test::Unit::TestCase
+  def dump(parser, arguments, input = '')
+    output, error, status = EnvUtil.invoke_ruby(
+      ['--disable-gems', "--parser=#{parser}", '--dump=parsetree', *arguments],
+      input, true, true
+    )
+    assert_predicate(status, :success?, error)
+    assert_equal('', error)
+    output
+  end
+
+  def assert_same_tree(source)
+    arguments = ['-e', source]
+    assert_equal(dump('prism', arguments), dump('parse3.y', arguments), source.inspect)
+  end
+
+  def test_syntax_tree_does_not_match_another_parsers_node_ids
+    assert_separately(['--parser=parse3.y'], <<~'RUBY')
+      RubyVM.keep_script_lines = true
+      block = eval('proc { :ok }')
+      assert_nil block.syntax_tree
+      assert_equal :SCOPE, RubyVM::AbstractSyntaxTree.parse('proc { :ok }').type
+    RUBY
+  end
+
+  def test_literals
+    ['', "\n", '# comment', 'nil', 'true; false', '0', '1', '123_456',
+     '0b101', '0o123', '0123', '0xABC', '0d123', '18446744073709551616000',
+     '+1', '+0xABC', '+0b101', '+0123', "\xEF\xBB\xBF1"].each do |source|
+      assert_same_tree(source)
+    end
+  end
+
+  def test_calls
+    ['foo', 'foo!', 'foo()', 'foo(1)', 'foo(1, nil, true)',
+     'foo(bar(1), baz())', '1.foo', 'foo.bar', 'foo.bar(1, 2).baz()'].each do |source|
+      assert_same_tree(source)
+    end
+  end
+
+  def test_nested_argument_lists_with_gc
+    source = 'foo(1, ' * 100 + 'nil' + ')' * 100
+    expected = dump('prism', ['-e', source])
+    output, error, status = EnvUtil.invoke_ruby(
+      [{'RUBY_GC_HEAP_INIT_BYTES' => '409600', 'RUBY_GC_HEAP_GROWTH_FACTOR' => '1.0'},
+       '--disable-gems', '--parser=parse3.y', '--dump=parsetree', '-e', source],
+      '', true, true
+    )
+    assert_predicate(status, :success?, error)
+    assert_equal('', error)
+    assert_equal(expected, output)
+  end
+
+  def test_large_argument_and_array_lists
+    elements = (1..257).to_a.join(', ')
+    assert_same_tree("foo(#{elements}); [#{elements}]")
+  end
+
+  def test_parameter_value_shapes
+    ['def f(a = a, b: b, c:, **kw, &block); end',
+     'foo { |(a, *b), c = 1, d:, e: 2, **kw; local| a; b }',
+     'def f(**nil); end; def g(&nil); end'].each do |source|
+      assert_same_tree(source)
+    end
+  end
+
+  def test_cooked_heredoc_with_delayed_token
+    assert_same_tree("<<-TEXT.chomp # comment\r\n  a\\tb\r\nTEXT\r\n")
+  end
+
+  def test_operators
+    ['1 + 2 * 3', '1 - 2 - 3', '12 / 3 % 2', 'foo(1 + 2, 3 * 4)'].each do |source|
+      assert_same_tree(source)
+    end
+  end
+
+  def test_locals
+    ['a = 1; a', 'a = a', 'a = b = 1; b; a', 'a; a = 1; a',
+     'a = 1; a = a + 2', 'a = 1; a(2)', 'foo(a = 1, a)',
+     "# encoding: UTF-8\n\u3042 = 1; \u3042"].each do |source|
+      assert_same_tree(source)
+    end
+  end
+
+  def test_locations
+    ["\n# comment\na = 1\na + 2\n", ";;1;;2;\n", "a = 1\r\na + 2\r\n",
+     "foo(\n1,\n2\n)\n", "#!/usr/bin/ruby\n1\n"].each do |source|
+      assert_same_tree(source)
+    end
+  end
+
+  def test_file_and_stdin
+    source = "a = 1\na + 2\n"
+    assert_equal(dump('prism', ['-'], source), dump('parse3.y', ['-'], source))
+    Tempfile.create(['parse3', '.rb']) do |file|
+      file.write(source)
+      file.flush
+      assert_equal(dump('prism', [file.path]), dump('parse3.y', [file.path]))
+    end
+  end
+
+  def test_invalid_syntax
+    ['a =', 'foo(', '1 +', '01_9', 'a[1, &b] = 2', 'a[key: 1] = 2',
+     'foo { || it }', 'x = (return)', 'class << A; return; end',
+     'END { break }', 'break', 'retry'].each do |source|
+      assert_in_out_err(['--parser=parse3.y', '--dump=parsetree', '-e', source],
+                        '', [], /SyntaxError|syntax error/, success: false)
+    end
+  end
+
+  def test_syntax_families
+    {
+      '"a#{1}"' => /InterpolatedStringNode/,
+      '1.5; 2r; 3i' => /ImaginaryNode/,
+      '[1, *a]; {a: 1, **b}' => /AssocSplatNode/,
+      'a, b = 1, 2; a += 1' => /MultiWriteNode/,
+      'foo[1] ||= 2; foo.bar &&= 3' => /IndexOrWriteNode/,
+      'foo&.bar(1)' => /safe_navigation/,
+      'class A < B; def f(a, b=1, *r, c:, **k, &blk); a; end; end' => /DefNode/,
+      'module A; class << self; def f = 1; end; end' => /SingletonClassNode/,
+      'def self.f(...); g(...); end' => /ForwardingParameterNode/,
+      'foo { |a; b| a }; ->(x) { x + 1 }' => /LambdaNode/,
+      'foo { _1 }; foo { it }' => /NumberedParametersNode/,
+      'if a; 1; elsif b; 2; else; 3; end; unless a; 1; end' => /UnlessNode/,
+      'while a; break; end; until a; next; end; for a in [1]; a; end' => /ForNode/,
+      'case a; when 1, 2; 3; else; 4; end' => /WhenNode/,
+      'case a; in [b, *c]; b; else; nil; end' => /ArrayPatternNode/,
+      'a in [b]; a => {b:}' => /MatchRequiredNode/,
+      'case a; in "b":; b; end' => /HashPatternNode/,
+      "obj.set \"foo\":\n1" => /SymbolNode/,
+      '-> { _1 }; ->() {}; foo { || }' => /NumberedParametersNode/,
+      'def f(&nil); end' => /NoBlockParameterNode/,
+      'if /foo/; end; while a..b; end' => /FlipFlopNode/,
+      '/(?<name>foo)/ =~ value; name' => /MatchWriteNode/,
+      "# shareable_constant_value: literal\nA = 1" => /ShareableConstantNode/,
+      'begin; f; rescue E => e; e; else; 1; ensure; 2; end' => /RescueNode/,
+      'BEGIN { 1 }; END { 2 }; alias :a :b; undef :a' => /AliasMethodNode/,
+      'def f; yield 1; super(2); end' => /YieldNode/,
+      'a rescue retry' => /RetryNode/,
+      'def f; -> { class << self; return; end }; end' => /ReturnNode/,
+    }.each do |source, pattern|
+      assert_match(pattern, dump('parse3.y', ['-e', source]), source)
+      assert_same_tree(source)
+    end
+  end
+
+  def test_literal_and_argument_metadata
+    [":''", ':""', '%s::', '"\u0000"', '"\u0080"', '"\u{41 80}"',
+     '"a" "b" "c"', "# frozen_string_literal: true\n\"a\" \"b\" \"c\"",
+     "-\n42", '1..- 2', 'case a; when "b", "c"; end',
+     'def f; yield(); yield(1, 2); end', 'foo(1, &block)',
+     'while a in x: 1, do 1 end', 'for (a, b), c in xs; end'].each do |source|
+      assert_same_tree(source)
+    end
+  end
+
+  def test_heredoc_source_segments
+    ["<<A+%s\nA\n\n", "<<~'  END'\na\nb\n  END\n",
+     "<<~END\n  a\n    b\nEND\n", "<<~END\r\n  a\r\n  b\r\nEND\r\n"].each do |source|
+      assert_same_tree(source)
+    end
+  end
+
+  def test_execution_and_compilation
+    assert_in_out_err(['--parser=parse3.y', '-e', 'a = 2; puts a + 3; puts eval("a + 4"); puts RubyVM::InstructionSequence.compile("6 * 7").eval'], '', %w[5 6 42], [])
+  end
+
+  def test_parser_option_order
+    %w[parse.y prism parse3.y].each do |parser|
+      assert_in_out_err(['--parser=parse3.y', "--parser=#{parser}", '-e', 'puts 1'], '', ['1'], [])
+    end
+  end
+
+  def test_compiler_selection_and_binary_round_trip
+    assert_in_out_err(['--parser=parse3.y'], <<~'RUBY', %w[parse3.y parse3.y parse3.y parse.y prism 42], [])
+      iseq = RubyVM::InstructionSequence
+      code = iseq.compile('proc { 42 }')
+      puts code.to_a[4][:parser]
+      restored = iseq.load_from_binary(code.to_binary)
+      puts restored.to_a[4][:parser]
+      child = restored.eval
+      puts iseq.of(child).to_a[4][:parser]
+      puts iseq.compile_parsey('1').to_a[4][:parser]
+      puts iseq.compile_prism('1').to_a[4][:parser]
+      puts child.call
+    RUBY
+  end
+
+  def test_require_load_and_compile_file
+    Dir.mktmpdir('parse3') do |directory|
+      path = File.join(directory, 'fixture.rb')
+      File.write(path, '$parse3_loaded = proc { 42 }')
+      assert_in_out_err(['--parser=parse3.y', '-', path], <<~'RUBY', %w[true false parse3.y parse3.y parse3.y prism SCOPE 42], [])
+        path = ARGV.fetch(0)
+        iseq = RubyVM::InstructionSequence
+        puts require(path)
+        puts require(path)
+        puts iseq.of($parse3_loaded).to_a[4][:parser]
+        load(path, true)
+        puts iseq.of($parse3_loaded).to_a[4][:parser]
+        puts iseq.compile_file(path).to_a[4][:parser]
+        puts iseq.compile_file_prism(path).to_a[4][:parser]
+        puts RubyVM::AbstractSyntaxTree.parse_file(path).type
+        puts $parse3_loaded.call
+      RUBY
+    end
+  end
+
+  def test_eval_binding_and_explicit_compilers
+    assert_in_out_err(['--parser=parse3.y'], <<~'RUBY', %w[42 parse3.y parse3.y SCOPE], [])
+      value = 40
+      puts eval('value + 2', binding)
+      puts RubyVM::InstructionSequence.of(eval('proc { value }')).to_a[4][:parser]
+      puts RubyVM::InstructionSequence.of(Object.class_eval('proc { 1 }')).to_a[4][:parser]
+      puts RubyVM::AbstractSyntaxTree.parse('value = 1').type
+    RUBY
+  end
+
+  def test_command_line_loop
+    assert_in_out_err(['--parser=parse3.y', '-ne', 'puts $_.upcase'], "a\nb\n", %w[A B], [])
+    assert_in_out_err(['--parser=parse3.y', '-pe', '$_.upcase!'], "a\nb\n", %w[A B], [])
+  end
+
+  def test_stdin_data
+    assert_in_out_err(['--parser=parse3.y', '-'], "puts DATA.read\n__END__\nhello\n", ['hello'], [])
+  end
+
+  def test_numbered_parameters_are_not_inherited_by_eval
+    assert_in_out_err(['--parser=parse3.y'], <<~'RUBY', ['NameError'], [])
+      begin
+        1.times { _1; eval('_1') }
+      rescue NameError => error
+        puts error.class
+      end
+    RUBY
+  end
+
+  def test_operator_assignment_marks_local_as_used
+    assert_in_out_err(['--parser=parse3.y', '-w', '-'], <<~'RUBY', ['1'], [])
+      def increment
+        i = 0
+        [1].map { i += 1 }
+      end
+      puts increment
+    RUBY
+  end
+
+  def test_block_local_declared_before_an_outer_local
+    source = 'block = proc { value = 1; value }; value = 2; [block.call, value]'
+    assert_same_tree(source)
+    assert_in_out_err(['--parser=parse3.y', '-e', "p(begin; #{source}; end)"], '', ['[1, 2]'], [])
+    assert_same_tree('proc { 1 in ^_1 }; proc { 1 in ^it }')
+  end
+
+  def test_source_lifetime_during_warmup
+    Tempfile.create(['parse3', '.rb']) do |file|
+      file.write("# long source\n" * 10_000 + 'proc { 42 }')
+      file.flush
+      assert_in_out_err(['--parser=parse3.y', '-', file.path], <<~'RUBY', ['ok'], [])
+        GC.disable
+        10.times { RubyVM::InstructionSequence.compile_file(ARGV.fetch(0)) }
+        Process.warmup
+        puts 'ok'
+      RUBY
+    end
+  end
+end

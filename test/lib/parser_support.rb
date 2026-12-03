@@ -3,11 +3,10 @@
 module ParserSupport
   module_function
 
-  # Determines whether or not Prism is being used in the current process. This
-  # would have been determined by `--parser=prism` on either the command line or
-  # from within various environment variables.
+  # Determines whether the Prism compiler is being used in the current process,
+  # including parse3.y, which supplies Prism nodes to the same compiler.
   def prism_enabled?
-    RubyVM::InstructionSequence.compile("").to_a[4][:parser] == :prism
+    [:prism, :"parse3.y"].include?(RubyVM::InstructionSequence.compile("").to_a[4][:parser])
   end
 
   # Determines whether or not Prism would be used by a subprocess. This is

@@ -22638,8 +22638,8 @@ parse_expression_infixes(pm_parser_t *parser, pm_reduction_t left, pm_binding_po
  * ruby -p, ruby -n, ruby -a, and ruby -l options will mutate the AST. We
  * perform that mutation here.
  */
-static pm_statements_node_t *
-wrap_statements(pm_parser_t *parser, pm_statements_node_t *statements) {
+pm_statements_node_t *
+pm_parser_wrap_statements(pm_parser_t *parser, pm_statements_node_t *statements) {
     pm_location_t location = statements == NULL ? (pm_location_t) { 0 } : statements->base.location;
 
     if (PM_PARSER_COMMAND_LINE_OPTION_P(parser)) {
@@ -22751,7 +22751,7 @@ parse_program(pm_parser_t *parser) {
     // At the top level, see if we need to wrap the statements in a program
     // node with a while loop based on the options.
     if (parser->command_line & (PM_OPTIONS_COMMAND_LINE_P | PM_OPTIONS_COMMAND_LINE_N)) {
-        statements = wrap_statements(parser, statements);
+        statements = pm_parser_wrap_statements(parser, statements);
     } else {
         flush_block_exits(parser, previous_block_exits);
     }

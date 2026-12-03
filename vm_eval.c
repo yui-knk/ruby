@@ -1741,6 +1741,7 @@ pm_eval_make_iseq(VALUE src, VALUE fname, int line,
 
     pm_parse_result_t result;
     pm_parse_result_init(&result);
+    result.parse3 = rb_ruby_parse3_p();
     pm_options_line_set(result.options, line);
     result.node.coverage_enabled = coverage_enabled;
 

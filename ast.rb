@@ -359,6 +359,10 @@ class RubyVM::InstructionSequence
   #
   #  This method is experimental and might change without notice.
   def syntax_tree
+    # parse3.y assigns its own node IDs, so reparsing with Ruby::Prism cannot
+    # reliably identify the node belonging to this instruction sequence.
+    return nil if Primitive.iseq_compiled_by_parse3_p
+
     source_hash = self.source_hash
     return nil unless source_hash
 

@@ -1238,6 +1238,7 @@ pm_iseq_build(pm_scope_node_t *node, VALUE name, VALUE path, VALUE realpath,
 {
     rb_iseq_t *iseq = iseq_alloc();
     ISEQ_BODY(iseq)->prism = true;
+    ISEQ_BODY(iseq)->parse3 = node->parse3;
 
     ISEQ_BODY(iseq)->source_hash = node->source_hash;
     RUBY_ASSERT(ISEQ_BODY(iseq)->source_hash != 0);
@@ -1455,9 +1456,9 @@ iseq_load(VALUE data, const rb_iseq_t *parent, VALUE opt)
         tmp_loc.end_pos.column = NUM2INT(rb_ary_entry(code_location, 3));
     }
 
-    if (SYM2ID(rb_hash_aref(misc, ID2SYM(rb_intern("parser")))) == rb_intern("prism")) {
-        ISEQ_BODY(iseq)->prism = true;
-    }
+    VALUE parser = rb_hash_aref(misc, ID2SYM(rb_intern("parser")));
+    ISEQ_BODY(iseq)->parse3 = parser == ID2SYM(rb_intern("parse3.y"));
+    ISEQ_BODY(iseq)->prism = ISEQ_BODY(iseq)->parse3 || parser == ID2SYM(rb_intern("prism"));
 
     make_compile_option(&option, opt);
     option.peephole_optimization = FALSE; /* because peephole optimization can modify original iseq */
@@ -1543,7 +1544,7 @@ rb_iseq_compile_with_option(VALUE src, VALUE file, VALUE realpath, VALUE line, V
 }
 
 static rb_iseq_t *
-pm_iseq_compile_with_option(VALUE src, VALUE file, VALUE realpath, VALUE line, VALUE opt)
+pm_iseq_compile_with_option(VALUE src, VALUE file, VALUE realpath, VALUE line, VALUE opt, bool parse3)
 {
     rb_iseq_t *iseq = NULL;
     rb_compile_option_t option;
@@ -1566,6 +1567,7 @@ pm_iseq_compile_with_option(VALUE src, VALUE file, VALUE realpath, VALUE line, V
 
     pm_parse_result_t result;
     pm_parse_result_init(&result);
+    result.parse3 = parse3;
     pm_options_line_set(result.options, NUM2INT(line));
     pm_options_scopes_init(result.options, 1);
     result.node.coverage_enabled = option.coverage_enabled;
@@ -1776,7 +1778,7 @@ rb_iseqw_new(const rb_iseq_t *iseq)
  * instruction sequence.
  */
 static VALUE
-iseqw_s_compile_parser(int argc, VALUE *argv, VALUE self, bool prism)
+iseqw_s_compile_parser(int argc, VALUE *argv, VALUE self, ruby_default_parser_enum parser)
 {
     VALUE src, file = Qnil, path = Qnil, line = Qnil, opt = Qnil;
     int i;
@@ -1798,8 +1800,8 @@ iseqw_s_compile_parser(int argc, VALUE *argv, VALUE self, bool prism)
     Check_Type(file, T_STRING);
 
     rb_iseq_t *iseq;
-    if (prism) {
-        iseq = pm_iseq_compile_with_option(src, file, path, line, opt);
+    if (parser != RB_DEFAULT_PARSER_PARSE_Y) {
+        iseq = pm_iseq_compile_with_option(src, file, path, line, opt, parser == RB_DEFAULT_PARSER_PARSE3);
     }
     else {
         iseq = rb_iseq_compile_with_option(src, file, path, line, opt);
@@ -1848,7 +1850,7 @@ iseqw_s_compile_parser(int argc, VALUE *argv, VALUE self, bool prism)
 static VALUE
 iseqw_s_compile(int argc, VALUE *argv, VALUE self)
 {
-    return iseqw_s_compile_parser(argc, argv, self, rb_ruby_prism_p());
+    return iseqw_s_compile_parser(argc, argv, self, rb_ruby_default_parser());
 }
 
 /*
@@ -1890,7 +1892,7 @@ iseqw_s_compile(int argc, VALUE *argv, VALUE self)
 static VALUE
 iseqw_s_compile_parsey(int argc, VALUE *argv, VALUE self)
 {
-    return iseqw_s_compile_parser(argc, argv, self, false);
+    return iseqw_s_compile_parser(argc, argv, self, RB_DEFAULT_PARSER_PARSE_Y);
 }
 
 /*
@@ -1932,10 +1934,11 @@ iseqw_s_compile_parsey(int argc, VALUE *argv, VALUE self)
 static VALUE
 iseqw_s_compile_prism(int argc, VALUE *argv, VALUE self)
 {
-    return iseqw_s_compile_parser(argc, argv, self, true);
+    return iseqw_s_compile_parser(argc, argv, self, RB_DEFAULT_PARSER_PRISM);
 }
 
 static VALUE iseqw_s_compile_file_prism(int argc, VALUE *argv, VALUE self);
+static VALUE iseqw_s_compile_file_pm(int argc, VALUE *argv, VALUE self, bool parse3);
 
 /*
  *  call-seq:
@@ -1961,7 +1964,7 @@ static VALUE
 iseqw_s_compile_file(int argc, VALUE *argv, VALUE self)
 {
     if (rb_ruby_prism_p()) {
-        return iseqw_s_compile_file_prism(argc, argv, self);
+        return iseqw_s_compile_file_pm(argc, argv, self, rb_ruby_parse3_p());
     }
 
     VALUE file, opt = Qnil;
@@ -2036,6 +2039,12 @@ iseqw_s_compile_file(int argc, VALUE *argv, VALUE self)
 static VALUE
 iseqw_s_compile_file_prism(int argc, VALUE *argv, VALUE self)
 {
+    return iseqw_s_compile_file_pm(argc, argv, self, false);
+}
+
+static VALUE
+iseqw_s_compile_file_pm(int argc, VALUE *argv, VALUE self, bool parse3)
+{
     VALUE file, opt = Qnil, ret;
     rb_compile_option_t option;
     int i;
@@ -2055,6 +2064,7 @@ iseqw_s_compile_file_prism(int argc, VALUE *argv, VALUE self)
 
     pm_parse_result_t result;
     pm_parse_result_init(&result);
+    result.parse3 = parse3;
     result.node.coverage_enabled = option.coverage_enabled;
 
     switch (option.frozen_string_literal) {
@@ -3791,7 +3801,7 @@ iseq_data_to_ary(const rb_iseq_t *iseq)
                 INT2NUM(iseq_body->location.code_location.end_pos.lineno),
                 INT2FIX(iseq_body->location.code_location.end_pos.column)));
     rb_hash_aset(misc, ID2SYM(rb_intern("node_ids")), node_ids);
-    rb_hash_aset(misc, ID2SYM(rb_intern("parser")), iseq_body->prism ? ID2SYM(rb_intern("prism")) : ID2SYM(rb_intern("parse.y")));
+    rb_hash_aset(misc, ID2SYM(rb_intern("parser")), ID2SYM(rb_intern(iseq_body->parse3 ? "parse3.y" : iseq_body->prism ? "prism" : "parse.y")));
 
     /*
      * [:magic, :major_version, :minor_version, :format_type, :misc,

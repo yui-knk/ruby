@@ -135,6 +135,11 @@ EXTPRISM_OBJS = prism/api_node.$(OBJEXT) \
 
 PRISM_OBJS = $(LIBPRISM_OBJS) $(EXTPRISM_OBJS)
 
+# The optional parse3 Ripper build uses Prism's internal node constructors.
+libparse3-prism.a: $(LIBPRISM_OBJS)
+	$(AR) $(ARFLAGS) $@ $(LIBPRISM_OBJS)
+	$(RANLIB) $@
+
 # Prism objects depend on generated headers that are created from templates.
 # This must be declared here to ensure parallel builds don't compile prism
 # sources before the generated headers exist.
@@ -180,6 +185,7 @@ COMMONOBJS    = \
 		pack.$(OBJEXT) \
 		pathname.$(OBJEXT) \
 		parse.$(OBJEXT) \
+		parse3.$(OBJEXT) \
 		parser_st.$(OBJEXT) \
 		proc.$(OBJEXT) \
 		process.$(OBJEXT) \
@@ -698,6 +704,7 @@ noarch_config_h = tmp/include/noarch/ruby/config.h
 
 clean: clean-ext clean-enc clean-golf clean-docs clean-extout clean-modular-gc clean-local clean-platform clean-spec
 clean-local:: clean-runnable
+	$(Q)$(RM) libparse3-prism.a
 	$(Q)$(RM) $(ALLOBJS) $(LIBRUBY_A) $(LIBRUBY_SO) $(LIBRUBY) $(LIBRUBY_ALIASES)
 	$(Q)$(RM) $(PROGRAM) $(WPROGRAM) miniruby$(EXEEXT) dmyext.$(OBJEXT) dmyenc.$(OBJEXT) $(ARCHFILE) .*.time
 	$(Q)$(RM) y.tab.c y.output encdb.h transdb.h config.log rbconfig.rb $(ruby_pc) $(COROUTINE_H:/Context.h=/.time)
@@ -759,7 +766,7 @@ distclean-srcs:: distclean-srcs-local distclean-srcs-ext
 realclean-srcs:: realclean-srcs-local realclean-srcs-ext
 
 clean-srcs-local::
-	$(Q)$(RM) parse.c parse.h lex.c enc/trans/newline.c revision.h
+	$(Q)$(RM) parse.c parse.h parse3.c parse3.h lex.c enc/trans/newline.c revision.h
 	$(Q)$(RM) id.c id.h probes.dmyh probes.h
 	$(Q)$(RM) encdb.h transdb.h verconf.h ruby-runner.h
 
@@ -767,7 +774,7 @@ distclean-srcs-local:: clean-srcs-local
 
 realclean-srcs-local:: distclean-srcs-local
 	$(Q)$(CHDIR) $(srcdir) && $(RM) \
-	  parse.c parse.h lex.c enc/trans/newline.c $(PRELUDES) revision.h \
+	  parse.c parse.h parse3.c parse3.h lex.c enc/trans/newline.c $(PRELUDES) revision.h \
 	  id.c id.h probes.dmyh configure aclocal.m4 tool/config.guess tool/config.sub \
 	  $(PRISM_SRCDIR)/srcs.mk gems/*.gem \
 	|| $(NULLCMD)
@@ -1060,6 +1067,18 @@ PHONY:
 
 parse.c: {$(VPATH)}parse.y {$(VPATH)}id.h
 parse.h: {$(VPATH)}parse.c
+
+parse3.c: $(srcdir)/parse3.y {$(VPATH)}id.h
+	$(ECHO) generating $@
+	$(Q)$(BASERUBY) $(tooldir)/id2token.rb $(srcdir)/parse3.y | \
+	$(LRAMA) $(YFLAGS) -o$@ -Hparse3.h - parse3.y
+parse3.h: parse3.c
+
+parse3.$(OBJEXT): parse3.c $(srcdir)/prism/ast.h $(srcdir)/prism_compile.h \
+                 $(srcdir)/prism/internal/parser.h $(srcdir)/prism/internal/options.h \
+                 $(srcdir)/prism/internal/arena.h $(srcdir)/prism/internal/node.h \
+                 $(srcdir)/prism/internal/regexp.h $(srcdir)/prism/internal/source.h \
+                 $(srcdir)/prism/internal/integer.h $(srcdir)/prism/internal/line_offset_list.h
 
 {$(srcdir)}.y.c:
 	$(ECHO) generating $@

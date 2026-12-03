@@ -370,7 +370,7 @@ usage(const char *name, int help, int highlight, int columns)
         M("--external-encoding=encoding", "",            "Set default external encoding."),
         M("--help",                       "",            "Print long help message; use -h for short message."),
         M("--internal-encoding=encoding", "",            "Set default internal encoding."),
-        M("--parser=parser",              "",            "Set Ruby parser: parse.y or prism."),
+        M("--parser=parser",              "",            "Set Ruby parser: parse.y, parse3.y or prism."),
         M("--verbose",                    "",            "Set $VERBOSE to true; ignore input from $stdin."),
         M("--version",                    "",            "Print Ruby version."),
         M("-y",                           ", --yydebug", "Print parser log; backward compatibility not guaranteed."),
@@ -1473,6 +1473,9 @@ proc_long_options(ruby_cmdline_options_t *opt, const char *s, long argc, char **
         else if (strcmp("parse.y", s) == 0) {
             rb_ruby_default_parser_set(RB_DEFAULT_PARSER_PARSE_Y);
         }
+        else if (strcmp("parse3.y", s) == 0) {
+            rb_ruby_default_parser_set(RB_DEFAULT_PARSER_PARSE3);
+        }
         else {
             rb_raise(rb_eRuntimeError, "unknown parser %s", s);
         }
@@ -2231,6 +2234,7 @@ static void
 prism_script(ruby_cmdline_options_t *opt, pm_parse_result_t *result)
 {
     pm_parse_result_init(result);
+    result->parse3 = rb_ruby_parse3_p();
     pm_options_t *options = result->options;
     pm_options_main_script_set(options, true);
 

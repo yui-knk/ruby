@@ -109,6 +109,7 @@ typedef struct pm_scope_node {
     /** The source hash of the parsed source, propagated to every iseq. */
     uint64_t source_hash;
     const pm_options_t *options;
+    bool parse3;
     const pm_line_offset_list_t *line_offsets;
     int32_t start_line;
     rb_encoding *encoding;
@@ -182,9 +183,14 @@ typedef struct {
 
     /** Whether or not this parse result has performed its parsing yet. */
     bool parsed;
+
+    /** Parse with parse3.y before using the Prism compiler. */
+    bool parse3;
 } pm_parse_result_t;
 
 void pm_parse_result_init(pm_parse_result_t *result);
+VALUE rb_parse3_parse(pm_parse_result_t *result, pm_node_t **node);
+VALUE rb_parse3_parse_stream(pm_parse_result_t *result, pm_node_t **node);
 VALUE pm_load_file(pm_parse_result_t *result, VALUE filepath, bool load_error);
 VALUE pm_parse_file(pm_parse_result_t *result, VALUE filepath, VALUE *script_lines);
 VALUE pm_load_parse_file(pm_parse_result_t *result, VALUE filepath, VALUE *script_lines);
@@ -194,7 +200,7 @@ void pm_options_version_for_current_ruby_set(pm_options_t *options);
 void pm_parse_result_free(pm_parse_result_t *result);
 bool pm_source_hash_matches(VALUE source, VALUE filepath, uint64_t source_hash);
 bool pm_node_source_location(VALUE source, VALUE filepath, int start_line,
-                             int node_id, uint64_t source_hash,
+                             int node_id, uint64_t source_hash, bool parse3,
                              struct rb_code_location_struct *location);
 
 rb_iseq_t *pm_iseq_new(pm_scope_node_t *node, VALUE name, VALUE path, VALUE realpath, const rb_iseq_t *parent, enum rb_iseq_type, int *error_state);

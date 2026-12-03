@@ -112,6 +112,9 @@ lcov*.info
 /newver.rb
 /parse.c
 /parse.h
+/parse3.c
+/parse3.h
+/libparse3-prism.a
 /patches
 /patches-master
 /pitest.rb

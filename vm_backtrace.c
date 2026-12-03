@@ -535,7 +535,7 @@ iseq_from_e_script_p(const rb_iseq_t *iseq, VALUE path, uint64_t source_hash)
     rb_code_location_t source_location;
     bool found;
     if (ISEQ_BODY(iseq)->prism) {
-        found = pm_node_source_location(rb_e_script, path, 1, node_id, source_hash, &source_location);
+        found = pm_node_source_location(rb_e_script, path, 1, node_id, source_hash, ISEQ_BODY(iseq)->parse3, &source_location);
     }
     else {
         found = rb_ast_node_source_location(
@@ -645,6 +645,7 @@ location_source_range_m(VALUE self)
             first_lineno,
             node_id,
             source_hash,
+            ISEQ_BODY(iseq)->parse3,
             &code_location
         );
     }
@@ -671,6 +672,7 @@ int
 rb_get_node_id_from_frame_info(VALUE obj)
 {
     rb_backtrace_location_t *loc = location_ptr(obj);
+    if (loc->iseq && ISEQ_BODY(loc->iseq)->parse3) return -1;
     return location_node_id(loc);
 }
 
