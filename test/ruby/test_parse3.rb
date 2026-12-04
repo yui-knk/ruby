@@ -79,6 +79,53 @@ class TestParse3 < Test::Unit::TestCase
     end
   end
 
+  def test_logical_operators
+    ['a && b && c', 'a || b || c', 'a and b and c', 'a or b or c',
+     '(a && b) && c', 'a && (b && c)', 'a || b && c'].each do |source|
+      assert_same_tree(source)
+    end
+
+    %w[&& || and or].each do |operator|
+      source = "def f(v); v #{operator} (return :stopped); :done; end; p [f(false), f(true)]"
+      expected = %w[&& and].include?(operator) ? '[:done, :stopped]' : '[:stopped, :done]'
+      assert_same_tree(source)
+      assert_in_out_err(['--parser=parse3.y', '-e', source], '', [expected], [])
+    end
+  end
+
+  def test_binary_operator_void_values
+    sources = %w[+ =~ !~].flat_map do |operator|
+      ["def f; (return) #{operator} 1; end", "def f; 1 #{operator} (return); end"]
+    end
+    sources.concat(%w[&& || and or].map {|operator| "def f; (return) #{operator} true; end" })
+    sources.each do |source|
+      _, error, status = EnvUtil.invoke_ruby(['--disable-gems', '--parser=parse3.y', '-c', '-e', source], '', true, true)
+      assert_not_predicate(status, :success?, source)
+      assert_match(/void value expression/, error, source)
+    end
+  end
+
+  def test_comparison_chain_warnings
+    ['a < b < c', 'a <= b > c'].each do |expression|
+      assert_in_out_err(['--parser=parse3.y', '-cw', '-e', "p(#{expression})"], '', ['Syntax OK'],
+                        /comparison '[<>]' after comparison/)
+    end
+    ['a << b < c', 'a >> b > c', 'a.<(b) < c', '(a < b) < c'].each do |expression|
+      assert_in_out_err(['--parser=parse3.y', '-cw', '-e', "p(#{expression})"], '', ['Syntax OK'], [])
+    end
+  end
+
+  def test_match_and_capture_operators
+    ['/(?<x>a)/ =~ s; x', 's =~ /(?<x>a)/', '/(?<x>a)/ !~ s',
+     'case x; in Integer => n; n; end',
+     'case x; in [Integer => n, *] => ary; [n, ary]; end'].each do |source|
+      assert_same_tree(source)
+    end
+    assert_in_out_err(['--parser=parse3.y', '-e', '/(?<x>a)/ =~ "a"; p x'], '', ['"a"'], [])
+    assert_in_out_err(['--parser=parse3.y', '-e', 'case [1, 2]; in [Integer => n, *] => ary; p [n, ary]; end'],
+                      '', ['[1, [1, 2]]'], [])
+  end
+
   def test_method_name_ids
     %w[| ^ & <=> == === =~ !~ > >= < <= != << >> + - * / % ** ! ~ !@ ~@ +@ -@ [] []= `
        nil true false self __FILE__ __LINE__ __ENCODING__ class def end do in BEGIN END].each do |name|
