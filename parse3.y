@@ -295,7 +295,7 @@ static pm_node_t *new_block_arg(struct parser_params *p, ID name_value, const YY
 static pm_node_t *new_implicit_rest(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *new_block_parameters(struct parser_params *p, pm_node_t *parameters, struct p3_sequence *locals, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 enum p3_brace_block_kind { P3_BRACE_BLOCK, P3_DO_BLOCK };
-static pm_node_t *new_iter(struct parser_params *p, enum p3_brace_block_kind kind, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location);
+static pm_block_node_t *new_iter(struct parser_params *p, enum p3_brace_block_kind kind, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location);
 static pm_node_t *new_lambda(struct parser_params *p, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *operator);
 enum p3_def_kind { P3_DEF, P3_DEFS };
 static struct def_head *new_def_head(struct parser_params *p, pm_node_t *receiver, ID name, struct lex_context ctxt, const YYLTYPE *keyword, const YYLTYPE *operator_location, const YYLTYPE *name_location);
@@ -330,7 +330,6 @@ static p3_value_t parse3_value(struct parser_params *p, p3_value_t value);
 static p3_value_t parse3_lambda_parameters(struct parser_params *, p3_value_t, p3_value_t, rb_code_location_t, rb_code_location_t);
 static p3_value_t parse3_pattern_parentheses(struct parser_params *, p3_value_t, rb_code_location_t, rb_code_location_t);
 static p3_value_t parse3_mark_delimiters(struct parser_params *, p3_value_t, rb_code_location_t, rb_code_location_t);
-static p3_value_t parse3_embrace(struct parser_params *p, p3_value_t value, rb_code_location_t beginning, rb_code_location_t ending);
 static void parse3_compile_error(struct parser_params *p, const char *format, ...);
 static void parse3_error_at(struct parser_params *p, pm_location_t location, const char *message);
 static pm_node_t *p3_as_node(struct parser_params *p, p3_value_t value);
@@ -947,6 +946,15 @@ anddot_multiple_assignment_check(struct parser_params* p, const YYLTYPE *loc, ID
     }
 }
 
+static void
+set_embraced_location(struct parser_params *p, pm_block_node_t *node, const rb_code_location_t *beg, const rb_code_location_t *end)
+{
+    struct parse3_data *q = p->prism;
+    node->opening_loc = p3_loc(q, beg);
+    node->closing_loc = p3_loc(q, end);
+    node->base.location = p3_join(node->opening_loc, node->closing_loc);
+}
+
 
 #ifndef RIPPER
 #define yyparse parse3_yyparse
@@ -966,7 +974,7 @@ static pm_node_t *literal_concat(struct parser_params *p, pm_node_t *left, pm_no
 
 static pm_node_t *call_bin_op(struct parser_params *p, pm_node_t *recv, ID id, pm_node_t *arg1, const YYLTYPE *op_loc, const YYLTYPE *loc);
 static pm_node_t *call_uni_op(struct parser_params *p, ID operator, pm_node_t *operand, const YYLTYPE *location, const YYLTYPE *operator_loc, const YYLTYPE *opening, const YYLTYPE *closing);
-static pm_node_t *method_add_block(struct parser_params *p, pm_node_t *call, pm_node_t *block, const YYLTYPE *location);
+static pm_node_t *method_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *block, const YYLTYPE *location);
 
 static pm_node_t *new_args(struct parser_params *, struct p3_sequence *, struct p3_sequence *, pm_node_t *, struct p3_sequence *, pm_node_t *, const YYLTYPE *);
 static pm_node_t *new_args_tail(struct parser_params *p, struct p3_sequence *keywords, pm_node_t *kwrest, pm_node_t *block, const YYLTYPE *location);
@@ -1631,8 +1639,11 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %define api.pure
 %define parse.error verbose
 %printer {
+    p3_print_semantic(p, p3_from_node((pm_node_t *)$$));
+} <node> <node_block>
+%printer {
     p3_print_semantic(p, p3_semantic($$));
-} <node> <list> <value>
+} <list> <value>
 %printer {
     parse3_printf(p, "%"PRIsVALUE, rb_id2str($$));
 } <id>
@@ -1658,6 +1669,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     struct {
         union {
             pm_node_t *node;
+            pm_block_node_t *node_block;
             struct def_head *def;
             struct p3_sequence *list;
             p3_value_t value;
@@ -1783,10 +1795,12 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> block_param opt_block_param_def block_param_def opt_block_param
 %type <list> bv_decls opt_bv_decl
 %type <id> bvar
-%type <node> lambda brace_body do_body
+%type <node> lambda
+%type <node_block> brace_body do_body
 %type <node> lambda_body
 %type <node> f_larglist f_largs largs_tail
-%type <node> brace_block cmd_brace_block do_block lhs none fitem
+%type <node_block> brace_block cmd_brace_block do_block
+%type <node> lhs none fitem
 %type <list> mlhs_head
 %type <node> mlhs_item mlhs_node
 %type <value> mlhs mlhs_inner
@@ -2525,7 +2539,8 @@ block_command	: block_call
 
 cmd_brace_block	: tLBRACE_ARG brace_body '}'
                     {
-                        $$ = p3_to_node(parse3_embrace(p, p3_from_node($2), @1, @3));
+                        $$ = $2;
+                        set_embraced_location(p, $$, &@1, &@3);
                     /*% ripper: $:2 %*/
                     }
                 ;
@@ -2572,8 +2587,9 @@ command		: fcall command_args       %prec tLOWEST
                     }
                 | primary_value tCOLON2 tCONSTANT '{' brace_body '}'
                     {
+                        set_embraced_location(p, $5, &@4, &@6);
                         pm_node_t *call = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3);
-                        $$ = method_add_block(p, call, p3_to_node(parse3_embrace(p, p3_from_node($5), @4, @6)), &@$);
+                        $$ = method_add_block(p, call, $5, &@$);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, Qnil), $:5) %*/
                     }
                 | keyword_super command_args
@@ -4085,7 +4101,8 @@ lambda_body	: tLAMBEG compstmt(stmts) '}'
 
 do_block	: k_do_block do_body k_end
                     {
-                        $$ = p3_to_node(parse3_embrace(p, p3_from_node($2), @1, @3));
+                        $$ = $2;
+                        set_embraced_location(p, $$, &@1, &@3);
                     /*% ripper: $:2 %*/
                     }
                 ;
@@ -4181,12 +4198,14 @@ method_call	: fcall paren_args
 
 brace_block	: '{' brace_body '}'
                     {
-                        $$ = p3_to_node(parse3_embrace(p, p3_from_node($2), @1, @3));
+                        $$ = $2;
+                        set_embraced_location(p, $$, &@1, &@3);
                     /*% ripper: $:2 %*/
                     }
                 | k_do do_body k_end
                     {
-                        $$ = p3_to_node(parse3_embrace(p, p3_from_node($2), @1, @3));
+                        $$ = $2;
+                        set_embraced_location(p, $$, &@1, &@3);
                     /*% ripper: $:2 %*/
                     }
                 ;
@@ -9704,7 +9723,7 @@ call_uni_op(struct parser_params *p, ID operator, pm_node_t *operand, const YYLT
 }
 
 static pm_node_t *
-method_add_block(struct parser_params *p, pm_node_t *call, pm_node_t *block, const YYLTYPE *location)
+method_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *block, const YYLTYPE *location)
 {
     pm_node_t *n = call;
     pm_arguments_node_t *arguments = n->type == PM_CALL_NODE ? ((pm_call_node_t *)n)->arguments :
@@ -9720,11 +9739,11 @@ method_add_block(struct parser_params *p, pm_node_t *call, pm_node_t *block, con
         }
     }
     if (n->type == PM_CALL_NODE)
-        ((pm_call_node_t *)n)->block = block;
+        ((pm_call_node_t *)n)->block = &block->base;
     else if (n->type == PM_SUPER_NODE)
-        ((pm_super_node_t *)n)->block = block;
+        ((pm_super_node_t *)n)->block = &block->base;
     else if (n->type == PM_FORWARDING_SUPER_NODE)
-        ((pm_forwarding_super_node_t *)n)->block = (pm_block_node_t *)block;
+        ((pm_forwarding_super_node_t *)n)->block = block;
     else if (n->type == PM_RETURN_NODE || n->type == PM_BREAK_NODE || n->type == PM_NEXT_NODE) {
         pm_arguments_node_t *args = n->type == PM_RETURN_NODE  ? ((pm_return_node_t *)n)->arguments
                                     : n->type == PM_BREAK_NODE ? ((pm_break_node_t *)n)->arguments
@@ -9732,12 +9751,12 @@ method_add_block(struct parser_params *p, pm_node_t *call, pm_node_t *block, con
         if (args && args->arguments.size) {
             pm_node_t *call = args->arguments.nodes[args->arguments.size - 1];
             if (call->type == PM_CALL_NODE) {
-                ((pm_call_node_t *)call)->block = block;
-                call->location = p3_join(call->location, block->location);
+                ((pm_call_node_t *)call)->block = &block->base;
+                call->location = p3_join(call->location, block->base.location);
             }
         }
     }
-    n->location = p3_join(n->location, node_location(block));
+    n->location = p3_join(n->location, block->base.location);
     return call;
 }
 
@@ -13772,20 +13791,6 @@ p3_delimiters(struct parse3_data *q, p3_value_t value, pm_location_t *opening, p
     }
 }
 
-static p3_value_t
-parse3_embrace(struct parser_params *p, p3_value_t value, rb_code_location_t beginning, rb_code_location_t ending)
-{
-    pm_node_t *node = p3_node(value);
-    if (node && node->type == PM_BLOCK_NODE) {
-        struct parse3_data *q = p->prism;
-        pm_block_node_t *block = (pm_block_node_t *)node;
-        block->opening_loc = p3_loc(q, &beginning);
-        block->closing_loc = p3_loc(q, &ending);
-        node->location = p3_join(block->opening_loc, block->closing_loc);
-    }
-    return value;
-}
-
 static void
 p3_body_end(pm_node_t *body, pm_location_t scope, pm_location_t end)
 {
@@ -15053,7 +15058,7 @@ new_block_parameters(struct parser_params *p, pm_node_t *parameters, struct p3_s
     return (pm_node_t *)n;
 }
 
-static pm_node_t *
+static pm_block_node_t *
 new_iter(struct parser_params *p, enum p3_brace_block_kind kind, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location)
 {
     struct parse3_data *q = p->prism;
@@ -15063,7 +15068,7 @@ new_iter(struct parser_params *p, enum p3_brace_block_kind kind, pm_node_t *para
     n->body = body_value;
     if (n->body && n->body->type == PM_STATEMENTS_NODE && !((pm_statements_node_t *)n->body)->body.size)
         n->body = NULL;
-    return (pm_node_t *)n;
+    return n;
 }
 
 static pm_node_t *
