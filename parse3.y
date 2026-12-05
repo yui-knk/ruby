@@ -12583,7 +12583,7 @@ p3_label(struct parse3_data *q, p3_value_t value, pm_location_t full)
         rb_raise(rb_eSyntaxError, "parse3.y: invalid quoted label");
     pm_interpolated_string_node_t *parts = (pm_interpolated_string_node_t *)node;
     pm_location_t opening = {0}, closing = {0};
-    uint32_t first = node->location.length ? node->location.start : full.start + full.length;
+    uint32_t first = node->location.start;
     for (long i = 0; i < q->tokens.size; i++) {
         p3_value_t token = p3_token_at(q, i);
         pm_location_t loc = p3_vloc(token);
@@ -12626,8 +12626,9 @@ p3_label(struct parse3_data *q, p3_value_t value, pm_location_t full)
     symbol = NEW_PM_NODE(symbol, SYMBOL, parts->base.location);
     symbol->opening_loc = opening;
     symbol->closing_loc = closing;
-    symbol->content_loc =
-        (pm_location_t){opening.start + opening.length, closing.start - opening.start - opening.length};
+    if (parts->parts.size)
+        symbol->content_loc =
+            (pm_location_t){opening.start + opening.length, closing.start - opening.start - opening.length};
     pm_string_init(&symbol->unescaped, bytes, length);
     return &symbol->base;
 }
@@ -14579,7 +14580,7 @@ static pm_node_t *
 new_string_content(struct parser_params *p, const YYLTYPE *location)
 {
     struct parse3_data *q = p->prism;
-    return (pm_node_t *)(NEW_PM_NODE(interpolated_string, INTERPOLATED_STRING, ((pm_location_t){0})));
+    return (pm_node_t *)(NEW_PM_NODE(interpolated_string, INTERPOLATED_STRING, p3_loc(q, location)));
 }
 
 static pm_node_t *
