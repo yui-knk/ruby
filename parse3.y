@@ -2344,6 +2344,9 @@ allow_exits	: {
 
 k_END		: keyword_END lex_ctxt
                     {
+                        if (p->ctxt.in_def) {
+                            rb_warn0("END in method; use at_exit");
+                        }
                         $$ = $2;
                         p->ctxt.in_rescue = before_rescue;
                     /*% ripper: $:2 %*/
@@ -15271,7 +15274,6 @@ new_postexe(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, c
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
-    if (p->ctxt.in_def) rb_warn0L(location->beg_pos.lineno, "END in method; use at_exit");
     pm_post_execution_node_t *n = NEW_PM_NODE(post_execution, POST_EXECUTION, loc);
     n->statements = p3_statements(q, p3_from_node(body));
     n->keyword_loc = p3_loc(q, keyword);
