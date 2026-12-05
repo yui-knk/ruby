@@ -296,7 +296,7 @@ static pm_node_t *new_implicit_rest(struct parser_params *p, const YYLTYPE *loca
 static pm_node_t *new_block_parameters(struct parser_params *p, pm_node_t *parameters, struct p3_sequence *locals, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 enum p3_brace_block_kind { P3_BRACE_BLOCK, P3_DO_BLOCK };
 static pm_block_node_t *new_iter(struct parser_params *p, enum p3_brace_block_kind kind, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location);
-static pm_node_t *new_lambda(struct parser_params *p, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *operator);
+static pm_node_t *new_lambda(struct parser_params *p, pm_node_t *parameters_value, pm_lambda_node_t *node, const YYLTYPE *location, const YYLTYPE *operator);
 enum p3_def_kind { P3_DEF, P3_DEFS };
 static struct def_head *new_def_head(struct parser_params *p, pm_node_t *receiver, ID name, struct lex_context ctxt, const YYLTYPE *keyword, const YYLTYPE *operator_location, const YYLTYPE *name_location);
 static pm_node_t *new_defn(struct parser_params *p, struct def_head *head, pm_node_t *parameters, pm_node_t *body, bool endless, const YYLTYPE *location, const YYLTYPE *ending);
@@ -329,7 +329,7 @@ static p3_value_t parse3_string(struct parser_params *p, rb_parser_string_t *str
 static p3_value_t parse3_value(struct parser_params *p, p3_value_t value);
 static p3_value_t parse3_lambda_parameters(struct parser_params *, p3_value_t, p3_value_t, rb_code_location_t, rb_code_location_t);
 static p3_value_t parse3_pattern_parentheses(struct parser_params *, p3_value_t, rb_code_location_t, rb_code_location_t);
-static p3_value_t parse3_mark_delimiters(struct parser_params *, p3_value_t, rb_code_location_t, rb_code_location_t);
+static pm_lambda_node_t *new_lambda_body(struct parser_params *p, pm_node_t *body, const YYLTYPE *opening_loc, const YYLTYPE *closing_loc);
 static void parse3_compile_error(struct parser_params *p, const char *format, ...);
 static void parse3_error_at(struct parser_params *p, pm_location_t location, const char *message);
 static pm_node_t *p3_as_node(struct parser_params *p, p3_value_t value);
@@ -1640,7 +1640,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %define parse.error verbose
 %printer {
     p3_print_semantic(p, p3_from_node((pm_node_t *)$$));
-} <node> <node_block>
+} <node> <node_block> <node_lambda>
 %printer {
     p3_print_semantic(p, p3_semantic($$));
 } <list> <value>
@@ -1670,6 +1670,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
         union {
             pm_node_t *node;
             pm_block_node_t *node_block;
+            pm_lambda_node_t *node_lambda;
             struct def_head *def;
             struct p3_sequence *list;
             p3_value_t value;
@@ -1797,7 +1798,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <id> bvar
 %type <node> lambda
 %type <node_block> brace_body do_body
-%type <node> lambda_body
+%type <node_lambda> lambda_body
 %type <node> f_larglist f_largs largs_tail
 %type <node_block> brace_block cmd_brace_block do_block
 %type <node> lhs none fitem
@@ -4083,7 +4084,7 @@ f_larglist	: '(' f_largs[args] opt_bv_decl ')'
 lambda_body	: tLAMBEG compstmt(stmts) '}'
                     {
                         token_info_pop(p, "}", &@3);
-                        $$ = p3_to_node(parse3_mark_delimiters(p, p3_from_node($2), @1, @3));
+                        $$ = new_lambda_body(p, $2, &@1, &@3);
                     /*% ripper: $:2 %*/
                     }
                 | keyword_do_LAMBDA
@@ -4094,7 +4095,7 @@ lambda_body	: tLAMBEG compstmt(stmts) '}'
                   bodystmt k_end
                     {
                         COND_POP();
-                        $$ = p3_to_node(parse3_mark_delimiters(p, p3_from_node($3), @1, @4));
+                        $$ = new_lambda_body(p, $3, &@1, &@4);
                     /*% ripper: $:3 %*/
                     }
                 ;
@@ -13761,16 +13762,18 @@ parse3_lambda_parameters(struct parser_params *p, p3_value_t parameters, p3_valu
     return P3_WRAP(n);
 }
 
-static p3_value_t
-parse3_mark_delimiters(struct parser_params *p, p3_value_t value, rb_code_location_t opening,
-                       rb_code_location_t closing)
+static pm_lambda_node_t *
+new_lambda_body(struct parser_params *p, pm_node_t *body, const YYLTYPE *opening_loc, const YYLTYPE *closing_loc)
 {
-    if (!p3_node(value))
-        return value;
-    struct p3_delimiter *entry = PM_ARENA_ALLOC(p->prism->arena, struct p3_delimiter);
-    *entry = (struct p3_delimiter){value.node, p3_loc(p->prism, &opening), p3_loc(p->prism, &closing), p->prism->delimiters};
-    p->prism->delimiters = entry;
-    return value;
+    struct parse3_data *q = p->prism;
+    pm_location_t opening = p3_loc(q, opening_loc), closing = p3_loc(q, closing_loc);
+    pm_lambda_node_t *n = NEW_PM_NODE(lambda, LAMBDA, p3_join(opening, closing));
+    n->body = body;
+    if (body->type == PM_STATEMENTS_NODE && !((pm_statements_node_t *)body)->body.size)
+        n->body = NULL;
+    n->opening_loc = opening;
+    n->closing_loc = closing;
+    return n;
 }
 
 static void
@@ -15072,18 +15075,13 @@ new_iter(struct parser_params *p, enum p3_brace_block_kind kind, pm_node_t *para
 }
 
 static pm_node_t *
-new_lambda(struct parser_params *p, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location,
+new_lambda(struct parser_params *p, pm_node_t *parameters_value, pm_lambda_node_t *n, const YYLTYPE *location,
            const YYLTYPE *operator)
 {
     struct parse3_data *q = p->prism;
-    pm_location_t loc = p3_loc(q, location);
-    pm_lambda_node_t *n = NEW_PM_NODE(lambda, LAMBDA, loc);
     n->parameters = parameters_value;
-    n->body = body_value;
-    if (n->body && n->body->type == PM_STATEMENTS_NODE && !((pm_statements_node_t *)n->body)->body.size)
-        n->body = NULL;
+    n->base.location = p3_loc(q, location);
     n->operator_loc = p3_loc(q, operator);
-    p3_delimiters(q, p3_from_node(body_value), &n->opening_loc, &n->closing_loc);
     if (n->parameters && n->parameters->type == PM_PARAMETERS_NODE) {
         pm_location_t opening = {0}, closing = {0};
         p3_delimiters(q, p3_from_node(parameters_value), &opening, &closing);
