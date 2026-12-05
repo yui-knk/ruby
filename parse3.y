@@ -328,7 +328,6 @@ static void parse3_string_begin(struct parser_params *p);
 static void parse3_string_boundary(struct parser_params *p, bool before);
 static p3_value_t parse3_string(struct parser_params *p, rb_parser_string_t *string);
 static p3_value_t parse3_value(struct parser_params *p, p3_value_t value);
-static p3_value_t parse3_pattern_parentheses(struct parser_params *, p3_value_t, rb_code_location_t, rb_code_location_t);
 static pm_lambda_node_t *new_lambda_body(struct parser_params *p, pm_node_t *body, const YYLTYPE *opening_loc, const YYLTYPE *closing_loc);
 static void parse3_compile_error(struct parser_params *p, const char *format, ...);
 static void parse3_error_at(struct parser_params *p, pm_location_t location, const char *message);
@@ -4489,7 +4488,7 @@ p_expr_basic	: p_value
                     }
                 | tLPAREN p_pktbl p_expr rparen
                     {
-                        $$ = p3_to_node(parse3_pattern_parentheses(p, p3_from_node($p_expr), @1, @4));
+                        $$ = new_paren(p, $p_expr, &@$, &@1, &@4);
                     /*% ripper: $:p_expr %*/
                     }
                 ;
@@ -13804,19 +13803,6 @@ p3_take_block(pm_arguments_node_t **arguments)
     if (!--list->size)
         *arguments = NULL;
     return last;
-}
-
-static p3_value_t
-parse3_pattern_parentheses(struct parser_params *p, p3_value_t value, rb_code_location_t opening,
-                           rb_code_location_t closing)
-{
-    struct parse3_data *q = p->prism;
-    pm_location_t left = p3_loc(q, &opening), right = p3_loc(q, &closing);
-    pm_parentheses_node_t *node = NEW_PM_NODE(parentheses, PARENTHESES, p3_join(left, right));
-    node->opening_loc = left;
-    node->closing_loc = right;
-    node->body = p3_node(value);
-    return P3_WRAP(node);
 }
 
 static void
