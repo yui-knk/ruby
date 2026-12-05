@@ -9599,6 +9599,7 @@ yylex(YYSTYPE *lval, YYLTYPE *yylloc, struct parser_params *p)
     p->lval = lval;
     lval->node = 0;
     lval->value = P3_NONE;
+    lval->id = 0;
     p->prism->literal = P3_NONE;
     p->yylloc = yylloc;
 
