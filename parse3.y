@@ -1826,7 +1826,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <ctxt> p_in_kwarg p_alt_begin
 %type <tbl>  p_lparen p_lbracket p_pktbl p_pvtbl
 %type <num>  max_numparam
-%type <value> it_id
+%type <id>   it_id
 %token END_OF_INPUT 0	"end-of-input"
 %token <id> '.'
 
@@ -4034,7 +4034,8 @@ bvar		: tIDENTIFIER
                 ;
 
 max_numparam	:   {
-                        $<num>$ = p->max_numparam;
+                        $$ = p->max_numparam;
+                        p->max_numparam = 0;
                     }
                 ;
 
@@ -4044,7 +4045,8 @@ numparam	:   {
                 ;
 
 it_id		:   {
-                        $<id>$ = p->it_id;
+                        $$ = p->it_id;
+                        p->it_id = 0;
                     }
                 ;
 
