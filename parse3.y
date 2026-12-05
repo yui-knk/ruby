@@ -278,6 +278,7 @@ enum p3_words_add_kind { P3_QSYMBOLS_ADD, P3_QWORDS_ADD, P3_SYMBOLS_ADD, P3_WORD
 static struct p3_sequence *p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, struct p3_sequence *words, pm_node_t *word, const YYLTYPE *location);
 enum p3_if_kind { P3_ELSIF, P3_IF, P3_IF_MOD, P3_IFOP };
 enum p3_unless_kind { P3_UNLESS, P3_UNLESS_MOD };
+static pm_node_t *new_error(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *new_else(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword);
 enum p3_while_kind { P3_UNTIL, P3_UNTIL_MOD, P3_WHILE, P3_WHILE_MOD };
 static pm_node_t *new_while(struct parser_params *p, enum p3_while_kind kind, pm_node_t *predicate_value, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword);
@@ -1705,28 +1706,21 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %after-pop-stack after_pop_stack
 
 %union {
-    struct {
-        union {
-            pm_node_t *node;
-            pm_block_node_t *node_block;
-            pm_lambda_node_t *node_lambda;
-            pm_parameters_node_t *node_args;
-            struct def_head *def;
-            struct p3_sequence *list;
-            p3_value_t value;
-        };
-        union {
-            ID id;
-            int num;
-            st_table *tbl;
-            st_table *labels;
-            const struct vtable *vars;
-            struct rb_strterm_struct *strterm;
-            struct lex_context ctxt;
-            enum lex_state_e state;
-            YYLTYPE token_loc;
-        };
-    };
+    pm_node_t *node;
+    pm_block_node_t *node_block;
+    pm_lambda_node_t *node_lambda;
+    pm_parameters_node_t *node_args;
+    struct def_head *def;
+    struct p3_sequence *list;
+    p3_value_t value;
+    ID id;
+    int num;
+    st_table *tbl;
+    st_table *labels;
+    const struct vtable *vars;
+    struct rb_strterm_struct *strterm;
+    struct lex_context ctxt;
+    enum lex_state_e state;
 }
 
 %token <id>
@@ -1837,7 +1831,6 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> opt_block_param_def block_param_def
 %type <list> bv_decls opt_bv_decl
 %type <id> do bvar
-%type <token_loc> then
 %type <node> lambda
 %type <node_block> brace_body do_body
 %type <node_lambda> lambda_body
@@ -2438,7 +2431,7 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                 | expr
                 | error
                     {
-
+                        $$ = new_error(p, &@$);
                     }
                 ;
 
@@ -2558,14 +2551,14 @@ defs_head	: k_def singleton dot_or_colon
 expr_value	: value_expr(expr)
                 | error
                     {
-
+                        $$ = new_error(p, &@$);
                     }
                 ;
 
 expr_value_do	: {COND_PUSH(1);} expr_value do {COND_POP();}
                     {
                         $$ = $2;
-                        $<token_loc>$ = $do == keyword_do_cond ? @do : NULL_LOC;
+                        @$ = $do == keyword_do_cond ? @do : NULL_LOC;
                     /*% ripper: $:2 %*/
                     }
                 ;
@@ -3540,7 +3533,7 @@ primary		: inline_primary
               if_tail[tail]
               k_end[k_end]
                 {
-                    $$ = new_if(p, P3_IF, $cond, $body, $tail, &@$, &@kw, &$then, &@k_end);
+                    $$ = new_if(p, P3_IF, $cond, $body, $tail, &@$, &@kw, &@then, &@k_end);
                 /*% ripper: if!($:cond, $:body, $:tail) %*/
                 }
             | k_unless[kw] expr_value[cond] then[then]
@@ -3548,21 +3541,21 @@ primary		: inline_primary
               opt_else[tail]
               k_end[k_end]
                 {
-                    $$ = new_unless(p, P3_UNLESS, $cond, $body, $tail, &@$, &@kw, &$then, &@k_end);
+                    $$ = new_unless(p, P3_UNLESS, $cond, $body, $tail, &@$, &@kw, &@then, &@k_end);
                 /*% ripper: unless!($:cond, $:body, $:tail) %*/
                 }
             | k_while[kw] expr_value_do[cond]
               compstmt(stmts)[body]
               k_end[k_end]
                 {
-                    $$ = new_while(p, P3_WHILE, $cond, $body, &@$, &@kw, &$<token_loc>cond, &@k_end);
+                    $$ = new_while(p, P3_WHILE, $cond, $body, &@$, &@kw, &@cond, &@k_end);
                 /*% ripper: while!($:cond, $:body) %*/
                 }
             | k_until[kw] expr_value_do[cond]
               compstmt(stmts)[body]
               k_end[k_end]
                 {
-                    $$ = new_while(p, P3_UNTIL, $cond, $body, &@$, &@kw, &$<token_loc>cond, &@k_end);
+                    $$ = new_while(p, P3_UNTIL, $cond, $body, &@$, &@kw, &@cond, &@k_end);
                 /*% ripper: until!($:cond, $:body) %*/
                 }
             | k_case[k_case] expr_value[expr] terms?
@@ -3896,9 +3889,9 @@ k_yield 	: keyword_yield
                     }
                 ;
 
-then		: term { $$ = NULL_LOC; }
-                | keyword_then { $$ = @1; }
-                | term keyword_then { $$ = @2; }
+then		: term { @$.beg_pos = @$.end_pos; }
+                | keyword_then
+                | term keyword_then { @$ = @2; }
                 ;
 
 do		: term
@@ -3910,7 +3903,7 @@ if_tail		: opt_else
                   compstmt(stmts)
                   if_tail
                     {
-                        $$ = new_if(p, P3_ELSIF, $2, $4, $5, &@$, &@1, &$3, NULL);
+                        $$ = new_if(p, P3_ELSIF, $2, $4, $5, &@$, &@1, &@3, NULL);
                     /*% ripper: elsif!($:2, $:4, $:5) %*/
                     }
                 ;
@@ -4316,7 +4309,7 @@ case_body	: k_when case_args then
                   compstmt(stmts)
                   cases
                     {
-                        $$ = new_case_branch(p, P3_WHEN, p3_from_sequence($2), $4, $5, &@$, &@1, &$3);
+                        $$ = new_case_branch(p, P3_WHEN, p3_from_sequence($2), $4, $5, &@$, &@1, &@3);
                     /*% ripper: when!($:2, $:4, $:5) %*/
                     }
                 ;
@@ -4359,7 +4352,7 @@ p_case_body	: keyword_in
                   compstmt(stmts)
                   p_cases[cases]
                     {
-                        $$ = new_case_branch(p, P3_IN, p3_from_node($expr), $compstmt, $cases, &@$, &@keyword_in, &$then);
+                        $$ = new_case_branch(p, P3_IN, p3_from_node($expr), $compstmt, $cases, &@$, &@keyword_in, &@then);
                     /*% ripper: in!($:expr, $:compstmt, $:cases) %*/
                     }
                 ;
@@ -4811,7 +4804,7 @@ opt_rescue	: k_rescue exc_list exc_var then
                             operator_loc.end_pos = operator_loc.beg_pos;
                             operator_loc.end_pos.column = operator_loc.beg_pos.column + 2;
                         }
-                        $$ = new_resbody(p, $2, $3, $5, $6, &@$, &@1, &operator_loc, &$4);
+                        $$ = new_resbody(p, $2, $3, $5, $6, &@$, &@1, &operator_loc, &@4);
                     /*% ripper: rescue!($:2, $:3, $:5, $:6) %*/
                     }
                 | none
@@ -9647,8 +9640,6 @@ yylex(YYSTYPE *lval, YYLTYPE *yylloc, struct parser_params *p)
 
     p->lval = lval;
     lval->node = 0;
-    lval->value = P3_NONE;
-    lval->id = 0;
     p->prism->literal = P3_NONE;
     p->yylloc = yylloc;
 
@@ -14978,6 +14969,14 @@ p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, struct
             word->type = PM_INTERPOLATED_SYMBOL_NODE;
     }
     return list_append(p, words, p3_from_node(word), location);
+}
+
+static pm_node_t *
+new_error(struct parser_params *p, const YYLTYPE *location)
+{
+    struct parse3_data *q = p->prism;
+    pm_error_recovery_node_t *n = NEW_PM_NODE(error_recovery, ERROR_RECOVERY, p3_loc(q, location));
+    return &n->base;
 }
 
 static pm_node_t *
