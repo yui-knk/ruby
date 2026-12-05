@@ -2286,7 +2286,7 @@ bodystmt	: compstmt(stmts)[body]
                   opt_rescue
                   k_else
                     {
-
+                        if (!$opt_rescue) yyerror1(&@k_else, "else without rescue is useless");
                     }
                   compstmt(stmts)[elsebody]
                     {
@@ -11141,8 +11141,6 @@ new_bodystmt(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_value, 
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
-    if (otherwise_value && !rescue_value)
-        parse3_error_at(p, p3_loc(q, else_keyword), "else without rescue is useless");
     if (!rescue_value && !otherwise_value && !ensure)
         return body;
     pm_begin_node_t *n = NEW_PM_NODE(begin, BEGIN, loc);
