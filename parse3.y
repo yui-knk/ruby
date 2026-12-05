@@ -978,6 +978,7 @@ static pm_node_t *logop(struct parser_params *p, ID id, pm_node_t *left, pm_node
 static int value_expr(struct parser_params *p, pm_node_t *node);
 static void void_expr(struct parser_params *p, pm_node_t *node);
 static pm_node_t *void_stmts(struct parser_params *p, pm_node_t *node);
+static void block_dup_check(struct parser_params *p, pm_node_t *call, pm_block_node_t *block);
 
 static pm_node_t *block_append(struct parser_params *p, pm_node_t *statements, pm_node_t *statement, const YYLTYPE *location, bool preceding_semicolon);
 static struct p3_sequence *list_append(struct parser_params *p, struct p3_sequence *list, p3_value_t item, const YYLTYPE *location);
@@ -985,7 +986,9 @@ static pm_node_t *literal_concat(struct parser_params *p, pm_node_t *left, pm_no
 
 static pm_node_t *call_bin_op(struct parser_params *p, pm_node_t *recv, ID id, pm_node_t *arg1, const YYLTYPE *op_loc, const YYLTYPE *loc);
 static pm_node_t *call_uni_op(struct parser_params *p, ID operator, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *operator_loc, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_command_qcall(struct parser_params *p, ID atype, pm_node_t *recv, ID mid, struct p3_sequence *args, pm_block_node_t *block, const YYLTYPE *op_loc, const YYLTYPE *loc, const YYLTYPE *call_op_loc);
 static pm_node_t *method_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *block, const YYLTYPE *location);
+static pm_node_t *command_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *block, const YYLTYPE *location);
 
 static pm_parameters_node_t *new_args(struct parser_params *, struct p3_sequence *, struct p3_sequence *, pm_node_t *, struct p3_sequence *, pm_parameters_node_t *, const YYLTYPE *);
 static pm_parameters_node_t *new_args_tail(struct parser_params *p, struct p3_sequence *keywords, pm_node_t *kwrest, pm_node_t *block, const YYLTYPE *location);
@@ -2606,36 +2609,34 @@ command		: fcall command_args       %prec tLOWEST
                 | fcall command_args cmd_brace_block
                     {
                         pm_node_t *call = new_call(p, NULL, 0, $1, $2, &@$, NULL, &@1);
+                        block_dup_check(p, call, $3);
                         $$ = method_add_block(p, call, $3, &@$);
                     /*% ripper: method_add_block!(command!($:1, $:2), $:3) %*/
                     }
                 | primary_value call_op operation2 command_args	%prec tLOWEST
                     {
-                        $$ = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
+                        $$ = new_command_qcall(p, $2, $1, $3, $4, 0, &@3, &@$, &@2);
                     /*% ripper: command_call!($:1, $:2, $:3, $:4) %*/
                     }
                 | primary_value call_op operation2 command_args cmd_brace_block
                     {
-                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
-                        $$ = method_add_block(p, call, $5, &@$);
+                        $$ = new_command_qcall(p, $2, $1, $3, $4, $5, &@3, &@$, &@2);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | primary_value tCOLON2 operation2 command_args	%prec tLOWEST
                     {
-                        $$ = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
+                        $$ = new_command_qcall(p, idCOLON2, $1, $3, $4, 0, &@3, &@$, &@2);
                     /*% ripper: command_call!($:1, $:2, $:3, $:4) %*/
                     }
                 | primary_value tCOLON2 operation2 command_args cmd_brace_block
                     {
-                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
-                        $$ = method_add_block(p, call, $5, &@$);
+                        $$ = new_command_qcall(p, idCOLON2, $1, $3, $4, $5, &@3, &@$, &@2);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | primary_value tCOLON2 tCONSTANT '{' brace_body '}'
                     {
                         set_embraced_location(p, $5, &@4, &@6);
-                        pm_node_t *call = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3);
-                        $$ = method_add_block(p, call, $5, &@$);
+                        $$ = new_command_qcall(p, idCOLON2, $1, $3, 0, $5, &@3, &@$, &@2);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, Qnil), $:5) %*/
                     }
                 | keyword_super command_args
@@ -3529,6 +3530,7 @@ primary		: inline_primary
             | method_call
             | method_call[call] brace_block[block]
                 {
+                    block_dup_check(p, $call, $block);
                     $$ = method_add_block(p, $call, $block, &@$);
                 /*% ripper: method_add_block!($:call, $:block) %*/
                 }
@@ -4164,7 +4166,7 @@ do_block	: k_do_block do_body k_end
 
 block_call	: command do_block
                     {
-                        $$ = method_add_block(p, $1, $2, &@$);
+                        $$ = command_add_block(p, $1, $2, &@$);
                     /*% ripper: method_add_block!($:1, $:2) %*/
                     }
                 | block_call call_op2 operation2 opt_paren_args
@@ -4178,20 +4180,17 @@ block_call	: command do_block
                     }
                 | block_call call_op2 operation2 opt_paren_args brace_block
                     {
-                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
-                        $$ = method_add_block(p, call, $5, &@$);
+                        $$ = new_command_qcall(p, $2, $1, $3, $4, $5, &@3, &@$, &@2);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | block_call call_op2 operation2 command_args do_block
                     {
-                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
-                        $$ = method_add_block(p, call, $5, &@$);
+                        $$ = new_command_qcall(p, $2, $1, $3, $4, $5, &@3, &@$, &@2);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | block_call call_op2 operation2 command_args cmd_brace_block
                     {
-                        pm_node_t *call = new_call(p, $1, $2, $3, $4, &@$, &@2, &@3);
-                        $$ = method_add_block(p, call, $5, &@$);
+                        $$ = new_command_qcall(p, $2, $1, $3, $4, $5, &@3, &@$, &@2);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | block_call call_op2 paren_args
@@ -9799,41 +9798,64 @@ call_uni_op(struct parser_params *p, ID operator, pm_node_t *value, const YYLTYP
     return (pm_node_t *)n;
 }
 
+
+static pm_node_t *
+new_command_qcall(struct parser_params *p, ID atype, pm_node_t *recv, ID mid, struct p3_sequence *args,
+                  pm_block_node_t *block, const YYLTYPE *op_loc, const YYLTYPE *loc, const YYLTYPE *call_op_loc)
+{
+    pm_node_t *ret = new_call(p, recv, atype, mid, args, loc, call_op_loc, op_loc);
+    if (block) {
+        block_dup_check(p, ret, block);
+        ret = method_add_block(p, ret, block, loc);
+    }
+    return ret;
+}
+
 static pm_node_t *
 method_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *block, const YYLTYPE *location)
 {
     pm_node_t *n = call;
-    pm_arguments_node_t *arguments = n->type == PM_CALL_NODE ? ((pm_call_node_t *)n)->arguments :
-        n->type == PM_SUPER_NODE ? ((pm_super_node_t *)n)->arguments : NULL;
-    pm_node_t *existing_block = n->type == PM_CALL_NODE ? ((pm_call_node_t *)n)->block :
-        n->type == PM_SUPER_NODE ? ((pm_super_node_t *)n)->block : NULL;
-    if (existing_block) compile_error(p, "both block arg and actual block given");
-    if (arguments) {
-        for (uint32_t i = 0; i < arguments->arguments.size; i++) {
-            pm_node_type_t type = arguments->arguments.nodes[i]->type;
-            if (type == PM_BLOCK_ARGUMENT_NODE || type == PM_FORWARDING_ARGUMENTS_NODE)
-                compile_error(p, "both block arg and actual block given");
-        }
-    }
     if (n->type == PM_CALL_NODE)
         ((pm_call_node_t *)n)->block = &block->base;
     else if (n->type == PM_SUPER_NODE)
         ((pm_super_node_t *)n)->block = &block->base;
     else if (n->type == PM_FORWARDING_SUPER_NODE)
         ((pm_forwarding_super_node_t *)n)->block = block;
-    else if (n->type == PM_RETURN_NODE || n->type == PM_BREAK_NODE || n->type == PM_NEXT_NODE) {
-        pm_arguments_node_t *args = n->type == PM_RETURN_NODE  ? ((pm_return_node_t *)n)->arguments
-                                    : n->type == PM_BREAK_NODE ? ((pm_break_node_t *)n)->arguments
-                                                               : ((pm_next_node_t *)n)->arguments;
-        if (args && args->arguments.size) {
-            pm_node_t *call = args->arguments.nodes[args->arguments.size - 1];
-            if (call->type == PM_CALL_NODE) {
-                ((pm_call_node_t *)call)->block = &block->base;
-                call->location = p3_join(call->location, block->base.location);
-            }
-        }
-    }
     n->location = p3_join(n->location, block->base.location);
+    return call;
+}
+
+static pm_node_t *
+command_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *block, const YYLTYPE *location)
+{
+    pm_arguments_node_t *arguments;
+    switch (call->type) {
+      case PM_YIELD_NODE:
+        compile_error(p, "block given to yield");
+        return call;
+      case PM_RETURN_NODE:
+        arguments = ((pm_return_node_t *)call)->arguments;
+        break;
+      case PM_BREAK_NODE:
+        arguments = ((pm_break_node_t *)call)->arguments;
+        break;
+      case PM_NEXT_NODE:
+        arguments = ((pm_next_node_t *)call)->arguments;
+        break;
+      case PM_REDO_NODE:
+        compile_error(p, "command_add_block: unexpected node: NODE_REDO");
+        return call;
+      case PM_RETRY_NODE:
+        compile_error(p, "command_add_block: unexpected node: NODE_RETRY");
+        return call;
+      default:
+        block_dup_check(p, call, block);
+        return method_add_block(p, call, block, location);
+    }
+    RUBY_ASSERT(arguments && arguments->arguments.size, "no argument %s with do_block", pm_node_type(call->type));
+    pm_node_t **body = &arguments->arguments.nodes[arguments->arguments.size - 1];
+    *body = command_add_block(p, *body, block, location);
+    call->location = p3_join(call->location, block->base.location);
     return call;
 }
 
@@ -10249,6 +10271,40 @@ new_bv(struct parser_params *p, ID name)
     }
 }
 
+
+static void
+block_dup_check(struct parser_params *p, pm_node_t *call, pm_block_node_t *block)
+{
+    pm_arguments_node_t *arguments;
+    pm_node_t *existing_block;
+    switch (call->type) {
+      case PM_CALL_NODE:
+        arguments = ((pm_call_node_t *)call)->arguments;
+        existing_block = ((pm_call_node_t *)call)->block;
+        break;
+      case PM_SUPER_NODE:
+        arguments = ((pm_super_node_t *)call)->arguments;
+        existing_block = ((pm_super_node_t *)call)->block;
+        break;
+      default:
+        arguments = NULL;
+        existing_block = NULL;
+        break;
+    }
+    bool duplicate = existing_block != NULL;
+    if (!duplicate && arguments) {
+        for (uint32_t i = 0; i < arguments->arguments.size; i++) {
+            pm_node_type_t type = arguments->arguments.nodes[i]->type;
+            if (type == PM_BLOCK_ARGUMENT_NODE || type == PM_FORWARDING_ARGUMENTS_NODE) {
+                duplicate = true;
+                break;
+            }
+        }
+    }
+    if (block && duplicate) {
+        compile_error(p, "both block arg and actual block given");
+    }
+}
 
 static VALUE
 parse3_backref_error(struct parser_params *p, pm_node_t *node)
