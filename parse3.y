@@ -10192,9 +10192,7 @@ node_assign(struct parser_params *p, p3_value_t lhs, p3_value_t rhs, enum rb_par
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
-    pm_node_t *target = p3_as_node(p, lhs);
-    if (p3_sequence_p(lhs))
-        target = p3_multi_target(q, lhs, p3_vloc(lhs));
+    pm_node_t *target = p3_sequence_p(lhs) ? p3_multi_target(q, lhs, p3_vloc(lhs)) : p3_as_node(p, lhs);
     return (pm_node_t *)(p3_shareable(p, p3_write(q, target, p3_expression(q, rhs), loc, p3_loc(q, operator)),
     shareability));
 }
