@@ -1774,9 +1774,8 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <value> mrhs_arg
 %type <node> f_arglist f_opt_paren_args f_paren_args f_args f_empty_arg
 %type <list> f_arg
-%type <value> f_arg_item
-%type <value> f_marg
-%type <node> f_rest_marg
+%type <node> f_arg_item
+%type <node> f_marg f_rest_marg
 %type <list> f_margs
 %type <list> assoc_list assocs undef_list
 %type <node> assoc backref string_dvar
@@ -3867,11 +3866,11 @@ for_var		: lhs
 f_marg		: f_norm_arg
                     {
                         arg_var(p, $1);
-                        $$ = p3_from_node(new_required_arg(p, $1, &@1));
+                        $$ = new_required_arg(p, $1, &@1);
                     }
                 | tLPAREN f_margs rparen
                     {
-                        $$ = p3_from_node(new_mlhs_paren(p, p3_from_sequence($2), &@$, &@1, &@3));
+                        $$ = new_mlhs_paren(p, p3_from_sequence($2), &@$, &@1, &@3);
                     /*% ripper: mlhs_paren!($:2) %*/
                     }
                 ;
@@ -5297,24 +5296,24 @@ f_arg_asgn	: f_norm_arg
 
 f_arg_item	: f_arg_asgn
                     {
-                        $$ = p3_from_node(new_required_arg(p, $1, &@1));
+                        $$ = new_required_arg(p, $1, &@1);
                     /*% ripper: $:1 %*/
                     }
                 | tLPAREN f_margs rparen
                     {
-                        $$ = p3_from_node(new_mlhs_paren(p, p3_from_sequence($2), &@$, &@1, &@3));
+                        $$ = new_mlhs_paren(p, p3_from_sequence($2), &@$, &@1, &@3);
                     /*% ripper: mlhs_paren!($:2) %*/
                     }
                 ;
 
 f_arg		: f_arg_item
                     {
-                        $$ = p3_to_sequence(p3_values(p, 1, $1));
+                        $$ = p3_to_sequence(p3_values(p, 1, p3_from_node($1)));
                     /*% ripper[brace]: rb_ary_new3(1, $:1) %*/
                     }
                 | f_arg ',' f_arg_item
                     {
-                        $$ = p3_to_sequence(p3_sequence_push(p, p3_from_sequence($1), $3));
+                        $$ = p3_to_sequence(p3_sequence_push(p, p3_from_sequence($1), p3_from_node($3)));
                     /*% ripper: rb_ary_push($:1, $:3) %*/
                     }
                 ;
