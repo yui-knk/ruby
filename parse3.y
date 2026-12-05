@@ -1833,7 +1833,8 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node_args> block_param opt_block_param
 %type <node> opt_block_param_def block_param_def
 %type <list> bv_decls opt_bv_decl
-%type <id> bvar
+%type <id> do bvar
+%type <token_loc> then
 %type <node> lambda
 %type <node_block> brace_body do_body
 %type <node_lambda> lambda_body
@@ -2558,7 +2559,7 @@ expr_value	: value_expr(expr)
 expr_value_do	: {COND_PUSH(1);} expr_value do {COND_POP();}
                     {
                         $$ = $2;
-                        $<token_loc>$ = $<token_loc>do;
+                        $<token_loc>$ = $do == keyword_do_cond ? @do : NULL_LOC;
                     /*% ripper: $:2 %*/
                     }
                 ;
@@ -3349,7 +3350,7 @@ args		: arg_value
                 | arg_splat
                     {
                         struct p3_sequence *list = new_list(p, &@$);
-                        $$ = args_add_star(p, p3_from_sequence(list), $arg_splat, &@$, &$<token_loc>arg_splat);
+                        $$ = list_append(p, list, p3_from_node($arg_splat), &@$);
                     /*% ripper: args_add_star!(args_new!, $:arg_splat) %*/
                     }
                 | args[non_last_args] ',' arg_value
@@ -3359,7 +3360,7 @@ args		: arg_value
                     }
                 | args[non_last_args] ',' arg_splat
                     {
-                        $$ = args_add_star(p, p3_from_sequence($non_last_args), $arg_splat, &@$, &$<token_loc>arg_splat);
+                        $$ = list_append(p, $non_last_args, p3_from_node($arg_splat), &@$);
                     /*% ripper: args_add_star!($:non_last_args, $:arg_splat) %*/
                     }
                 ;
@@ -3367,15 +3368,13 @@ args		: arg_value
 /* value */
 arg_splat	: tSTAR arg_value
                     {
-                        $$ = $arg_value;
-                        $<token_loc>$ = @tSTAR;
+                        $$ = new_splat(p, $arg_value, &@$, &@tSTAR);
                     /*% ripper: $:arg_value %*/
                     }
                 | tSTAR /* none */
                     {
                         forwarding_arg_check(p, idFWD_REST, idFWD_ALL, "rest");
-                        $$ = NULL;
-                        $<token_loc>$ = @tSTAR;
+                        $$ = new_splat(p, NULL, &@$, &@tSTAR);
                     /*% ripper: Qnil %*/
                     }
                 ;
@@ -3536,7 +3535,7 @@ primary		: inline_primary
               if_tail[tail]
               k_end[k_end]
                 {
-                    $$ = new_if(p, P3_IF, $cond, $body, $tail, &@$, &@kw, &$<token_loc>then, &@k_end);
+                    $$ = new_if(p, P3_IF, $cond, $body, $tail, &@$, &@kw, &$then, &@k_end);
                 /*% ripper: if!($:cond, $:body, $:tail) %*/
                 }
             | k_unless[kw] expr_value[cond] then[then]
@@ -3544,7 +3543,7 @@ primary		: inline_primary
               opt_else[tail]
               k_end[k_end]
                 {
-                    $$ = new_unless(p, P3_UNLESS, $cond, $body, $tail, &@$, &@kw, &$<token_loc>then, &@k_end);
+                    $$ = new_unless(p, P3_UNLESS, $cond, $body, $tail, &@$, &@kw, &$then, &@k_end);
                 /*% ripper: unless!($:cond, $:body, $:tail) %*/
                 }
             | k_while[kw] expr_value_do[cond]
@@ -3599,7 +3598,8 @@ primary		: inline_primary
               compstmt(stmts)[compstmt]
               k_end[k_end]
                 {
-                    $$ = new_for(p, $for_var, $expr_value, $compstmt, &@$, &@k_for, &@keyword_in, &$<token_loc>do, &@k_end);
+                    YYLTYPE do_keyword_loc = $do == keyword_do_cond ? @do : NULL_LOC;
+                    $$ = new_for(p, $for_var, $expr_value, $compstmt, &@$, &@k_for, &@keyword_in, &do_keyword_loc, &@k_end);
                 /*% ripper: for!($:for_var, $:expr_value, $:compstmt) %*/
                 }
             | k_class cpath superclass
@@ -3609,7 +3609,13 @@ primary		: inline_primary
               bodystmt
               k_end
                 {
-                    $$ = new_class(p, $cpath, $superclass, $bodystmt, &@$, &@k_class, &$<token_loc>superclass, &@k_end);
+                    YYLTYPE inheritance_operator_loc = NULL_LOC;
+                    if ($superclass) {
+                        inheritance_operator_loc = @superclass;
+                        inheritance_operator_loc.end_pos = inheritance_operator_loc.beg_pos;
+                        inheritance_operator_loc.end_pos.column = inheritance_operator_loc.beg_pos.column + 1;
+                    }
+                    $$ = new_class(p, $cpath, $superclass, $bodystmt, &@$, &@k_class, &inheritance_operator_loc, &@k_end);
                     local_pop(p);
                     p->ctxt.in_class = $k_class.in_class;
                     p->ctxt.cant_return = $k_class.cant_return;
@@ -3885,13 +3891,13 @@ k_yield 	: keyword_yield
                     }
                 ;
 
-then		: term { $<token_loc>$ = NULL_LOC; }
-                | keyword_then { $<token_loc>$ = @1; }
-                | term keyword_then { $<token_loc>$ = @2; }
+then		: term { $$ = NULL_LOC; }
+                | keyword_then { $$ = @1; }
+                | term keyword_then { $$ = @2; }
                 ;
 
-do		: term { $<token_loc>$ = NULL_LOC; }
-                | keyword_do_cond { $<token_loc>$ = @1; }
+do		: term
+                | keyword_do_cond { $$ = keyword_do_cond; }
                 ;
 
 if_tail		: opt_else
@@ -3899,7 +3905,7 @@ if_tail		: opt_else
                   compstmt(stmts)
                   if_tail
                     {
-                        $$ = new_if(p, P3_ELSIF, $2, $4, $5, &@$, &@1, &$<token_loc>3, NULL);
+                        $$ = new_if(p, P3_ELSIF, $2, $4, $5, &@$, &@1, &$3, NULL);
                     /*% ripper: elsif!($:2, $:4, $:5) %*/
                     }
                 ;
@@ -3944,25 +3950,25 @@ f_margs		: mlhs_items(f_marg)
                     }
                 | mlhs_items(f_marg) ',' f_rest_marg
                     {
-                        $$ = args_add_star(p, p3_from_sequence($1), $3, &@$, &$<token_loc>3);
+                        $$ = list_append(p, $1, p3_from_node($3), &@$);
                     /*% ripper: mlhs_add_star!($:1, $:3) %*/
                     }
                 | mlhs_items(f_marg) ',' f_rest_marg ',' mlhs_items(f_marg)
                     {
-                        struct p3_sequence *arguments = args_add_star(p, p3_from_sequence($1), $3, &@$, &$<token_loc>3);
+                        struct p3_sequence *arguments = list_append(p, $1, p3_from_node($3), &@$);
                         $$ = mlhs_add_post(p, arguments, $5, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!($:1, $:3), $:5) %*/
                     }
                 | f_rest_marg
                     {
                         struct p3_sequence *list = new_list(p, &@$);
-                        $$ = args_add_star(p, p3_from_sequence(list), $1, &@$, &$<token_loc>1);
+                        $$ = list_append(p, list, p3_from_node($1), &@$);
                     /*% ripper: mlhs_add_star!(mlhs_new!, $:1) %*/
                     }
                 | f_rest_marg ',' mlhs_items(f_marg)
                     {
                         struct p3_sequence *list = new_list(p, &@$);
-                        struct p3_sequence *arguments = args_add_star(p, p3_from_sequence(list), $1, &@$, &$<token_loc>1);
+                        struct p3_sequence *arguments = list_append(p, list, p3_from_node($1), &@$);
                         $$ = mlhs_add_post(p, arguments, $3, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!(mlhs_new!, $:1), $:3) %*/
                     }
@@ -3971,14 +3977,12 @@ f_margs		: mlhs_items(f_marg)
 f_rest_marg	: tSTAR f_norm_arg
                     {
                         arg_var(p, $2);
-                        $$ = new_required_arg(p, $2, &@2);
-                        $<token_loc>$ = @1;
+                        $$ = new_splat(p, new_required_arg(p, $2, &@2), &@$, &@1);
                     /*% ripper: $:2 %*/
                     }
                 | tSTAR
                     {
-                        $$ = NULL;
-                        $<token_loc>$ = @1;
+                        $$ = new_splat(p, NULL, &@$, &@1);
                     /*% ripper: Qnil %*/
                     }
                 ;
@@ -4310,7 +4314,7 @@ case_body	: k_when case_args then
                   compstmt(stmts)
                   cases
                     {
-                        $$ = new_case_branch(p, P3_WHEN, p3_from_sequence($2), $4, $5, &@$, &@1, &$<token_loc>3);
+                        $$ = new_case_branch(p, P3_WHEN, p3_from_sequence($2), $4, $5, &@$, &@1, &$3);
                     /*% ripper: when!($:2, $:4, $:5) %*/
                     }
                 ;
@@ -4353,7 +4357,7 @@ p_case_body	: keyword_in
                   compstmt(stmts)
                   p_cases[cases]
                     {
-                        $$ = new_case_branch(p, P3_IN, p3_from_node($expr), $compstmt, $cases, &@$, &@keyword_in, &$<token_loc>then);
+                        $$ = new_case_branch(p, P3_IN, p3_from_node($expr), $compstmt, $cases, &@$, &@keyword_in, &$then);
                     /*% ripper: in!($:expr, $:compstmt, $:cases) %*/
                     }
                 ;
@@ -4799,7 +4803,13 @@ opt_rescue	: k_rescue exc_list exc_var then
                   compstmt(stmts)
                   opt_rescue
                     {
-                        $$ = new_resbody(p, $2, $3, $5, $6, &@$, &@1, &$<token_loc>3, &$<token_loc>4);
+                        YYLTYPE operator_loc = NULL_LOC;
+                        if ($3) {
+                            operator_loc = @3;
+                            operator_loc.end_pos = operator_loc.beg_pos;
+                            operator_loc.end_pos.column = operator_loc.beg_pos.column + 2;
+                        }
+                        $$ = new_resbody(p, $2, $3, $5, $6, &@$, &@1, &operator_loc, &$4);
                     /*% ripper: rescue!($:2, $:3, $:5, $:6) %*/
                     }
                 | none
@@ -4820,10 +4830,9 @@ exc_list	: arg_value
 exc_var		: tASSOC lhs
                     {
                         $$ = $2;
-                        $<token_loc>$ = @1;
                     /*% ripper: $:2 %*/
                     }
-                | none { $<token_loc>$ = NULL_LOC; }
+                | none
                 ;
 
 opt_ensure	: k_ensure stmts terms?
@@ -5157,10 +5166,9 @@ superclass	: '<'
                   expr_value term
                     {
                         $$ = $3;
-                        $<token_loc>$ = @1;
                     /*% ripper: $:3 %*/
                     }
-                | none { $<token_loc>$ = NULL_LOC; }
+                | none
                 ;
 
 f_opt_paren_args: f_paren_args
