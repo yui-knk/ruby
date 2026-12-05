@@ -1786,8 +1786,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> lambda brace_body do_body
 %type <node> lambda_body
 %type <node> f_larglist f_largs largs_tail
-%type <node> brace_block cmd_brace_block do_block lhs fitem
-%type <value> none
+%type <node> brace_block cmd_brace_block do_block lhs none fitem
 %type <list> mlhs_head
 %type <node> mlhs_item mlhs_node
 %type <value> mlhs mlhs_inner
@@ -5540,7 +5539,7 @@ terms		: term
 
 none		: /* none */
                     {
-                        $$ = P3_NONE;
+                        $$ = 0;
                     /*% ripper: Qnil %*/
                     }
                 ;
