@@ -227,6 +227,7 @@ static pm_location_t p3_loc(struct parse3_data *q, const rb_code_location_t *loc
 
 static void parse3_printf(struct parser_params *p, const char *fmt, ...);
 static void p3_print_semantic(struct parser_params *p, p3_value_t value);
+static VALUE parse3_literal_value(struct parser_params *p, const pm_node_t *node);
 
 static pm_node_t *new_required_arg(struct parser_params *p, ID id, const YYLTYPE *location);
 static pm_node_t *new_block_local(struct parser_params *p, ID id, const YYLTYPE *location);
@@ -1644,6 +1645,26 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %printer {
     parse3_printf(p, "%"PRIsVALUE, rb_id2str($$));
 } <id>
+%printer {
+    switch ($$->type) {
+      case PM_INTEGER_NODE:
+      case PM_FLOAT_NODE:
+      case PM_RATIONAL_NODE:
+      case PM_IMAGINARY_NODE:
+        parse3_printf(p, "%+"PRIsVALUE, parse3_literal_value(p, $$));
+        break;
+      default:
+        break;
+    }
+} tINTEGER tFLOAT tRATIONAL tIMAGINARY tSTRING_CONTENT tCHAR
+%printer {
+    parse3_printf(p, "$%"PRIu32, ((pm_numbered_reference_read_node_t *)$$)->number);
+} tNTH_REF
+%printer {
+    pm_constant_id_t name = ((pm_back_reference_read_node_t *)$$)->name;
+    const pm_constant_t *constant = pm_parser_constant_at(p->prism->parser, pm_constant_id_index(name));
+    parse3_printf(p, "%.*s", (int)pm_constant_length(constant), pm_constant_start(constant));
+} tBACK_REF
 %printer {
     /* allow_exits does not initialize its semantic value yet. */
 } allow_exits
@@ -11847,8 +11868,10 @@ static void
 p3_print_semantic(struct parser_params *p, p3_value_t value)
 {
     switch (value.kind) {
+      case P3_ABSENT:
+        break;
       case P3_NODE:
-        parse3_printf(p, "Prism node %d", (int)value.node->type);
+        parse3_printf(p, "%s", pm_node_type(value.node->type));
         break;
       case P3_TEXT:
         parse3_printf(p, "%.*s", (int)value.token->length, value.token->bytes);
