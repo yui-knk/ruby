@@ -185,6 +185,7 @@ struct parse3_data {
     p3_value_t literal;
     struct p3_context *contexts;
     struct pattern_table *pattern_tables;
+    struct pattern_table *pattern_key_tables;
     struct p3_delimiter *delimiters;
     uint32_t string_segment_start;
     bool string_lexing, string_squiggly, recover_error;
@@ -837,6 +838,18 @@ pop_pvtbl(struct parser_params *p, st_table *tbl)
     p->pvtbl = tbl;
 }
 
+static void
+pop_pktbl(struct parser_params *p, st_table *tbl)
+{
+    if (p->pktbl) {
+        struct pattern_table **entry = &p->prism->pattern_key_tables;
+        while ((*entry)->table != p->pktbl) entry = &(*entry)->next;
+        *entry = (*entry)->next;
+        st_free_table(p->pktbl);
+    }
+    p->pktbl = tbl;
+}
+
 #define STRING_BUF_DEFAULT_LEN 16
 
 static void
@@ -1027,6 +1040,8 @@ RUBY_SYMBOL_EXPORT_END
 static void flush_string_content(struct parser_params *p, rb_encoding *enc, size_t back);
 static void error_duplicate_pattern_variable(struct parser_params *p, ID id, const YYLTYPE *loc);
 static bool pattern_has_capture(struct parser_params *p, pm_node_t *node);
+static VALUE pattern_key_string(struct parser_params *p, pm_node_t *node);
+static void error_duplicate_pattern_key(struct parser_params *p, ID key, const YYLTYPE *loc);
 static VALUE formal_argument_error(struct parser_params *p, ID id);
 static ID shadowing_lvar(struct parser_params *p, ID name);
 static void new_bv(struct parser_params *p, ID name);
@@ -2477,6 +2492,7 @@ expr		: command_call
                   p_in_kwarg[ctxt] p_pvtbl p_pktbl
                   p_top_expr_body[body]
                     {
+                        pop_pktbl(p, $p_pktbl);
                         pop_pvtbl(p, $p_pvtbl);
                         p->ctxt.in_kwarg = $ctxt.in_kwarg;
                         p->ctxt.in_alt_pattern = $ctxt.in_alt_pattern;
@@ -2491,6 +2507,7 @@ expr		: command_call
                   p_in_kwarg[ctxt] p_pvtbl p_pktbl
                   p_top_expr_body[body]
                     {
+                        pop_pktbl(p, $p_pktbl);
                         pop_pvtbl(p, $p_pvtbl);
                         p->ctxt.in_kwarg = $ctxt.in_kwarg;
                         p->ctxt.in_alt_pattern = $ctxt.in_alt_pattern;
@@ -4311,9 +4328,7 @@ cases		: opt_else
                 ;
 
 p_pvtbl 	: {$$ = push_pvtbl(p);};
-p_pktbl 	: {
-
-                    };
+p_pktbl 	: {$$ = p->pktbl; p->pktbl = 0;};
 
 p_in_kwarg	:   {
                         $$ = p->ctxt;
@@ -4329,6 +4344,7 @@ p_case_body	: keyword_in
                   p_in_kwarg[ctxt] p_pvtbl p_pktbl
                   p_top_expr[expr] then
                     {
+                        pop_pktbl(p, $p_pktbl);
                         pop_pvtbl(p, $p_pvtbl);
                         p->ctxt.in_kwarg = $ctxt.in_kwarg;
                         p->ctxt.in_alt_pattern = $ctxt.in_alt_pattern;
@@ -4443,16 +4459,19 @@ p_expr_basic	: p_value
                 | p_variable
                 | p_const p_lparen[p_pktbl] p_args rparen
                     {
+                        pop_pktbl(p, $p_pktbl);
                         $$ = new_aryptn(p, $p_const, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_args), 1)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 2)), &@$, &@p_pktbl, &@rparen);
                     /*% ripper: aryptn!($:p_const, *$:p_args[0..2]) %*/
                     }
                 | p_const p_lparen[p_pktbl] p_find rparen
                     {
+                        pop_pktbl(p, $p_pktbl);
                         $$ = new_fndptn(p, $p_const, p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 0)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_find), 1)), p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 2)), &@$, &@p_pktbl, &@rparen);
                     /*% ripper: fndptn!($:p_const, *$:p_find[0..2]) %*/
                     }
                 | p_const p_lparen[p_pktbl] p_kwargs rparen
                     {
+                        pop_pktbl(p, $p_pktbl);
                         $$ = new_hshptn(p, $p_const, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_kwargs), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_kwargs), 1)), &@$, &@p_pktbl, &@rparen);
                     /*% ripper: hshptn!($:p_const, *$:p_kwargs[0..1]) %*/
                     }
@@ -4463,16 +4482,19 @@ p_expr_basic	: p_value
                     }
                 | p_const p_lbracket[p_pktbl] p_args rbracket
                     {
+                        pop_pktbl(p, $p_pktbl);
                         $$ = new_aryptn(p, $p_const, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_args), 1)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 2)), &@$, &@p_pktbl, &@rbracket);
                     /*% ripper: aryptn!($:p_const, *$:p_args[0..2]) %*/
                     }
                 | p_const p_lbracket[p_pktbl] p_find rbracket
                     {
+                        pop_pktbl(p, $p_pktbl);
                         $$ = new_fndptn(p, $p_const, p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 0)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_find), 1)), p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 2)), &@$, &@p_pktbl, &@rbracket);
                     /*% ripper: fndptn!($:p_const, *$:p_find[0..2]) %*/
                     }
                 | p_const p_lbracket[p_pktbl] p_kwargs rbracket
                     {
+                        pop_pktbl(p, $p_pktbl);
                         $$ = new_hshptn(p, $p_const, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_kwargs), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_kwargs), 1)), &@$, &@p_pktbl, &@rbracket);
                     /*% ripper: hshptn!($:p_const, *$:p_kwargs[0..1]) %*/
                     }
@@ -4502,6 +4524,7 @@ p_expr_basic	: p_value
                     }
                   p_kwargs rbrace
                     {
+                        pop_pktbl(p, $p_pktbl);
                         p->ctxt.in_kwarg = $ctxt.in_kwarg;
                         $$ = new_hshptn(p, NULL, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_kwargs), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_kwargs), 1)), &@$, &@tLBRACE, &@rbrace);
                     /*% ripper: hshptn!(Qnil, *$:p_kwargs[0..1]) %*/
@@ -4513,6 +4536,7 @@ p_expr_basic	: p_value
                     }
                 | tLPAREN p_pktbl p_expr rparen
                     {
+                        pop_pktbl(p, $p_pktbl);
                         $$ = new_paren(p, $p_expr, &@$, &@1, &@4);
                     /*% ripper: $:p_expr %*/
                     }
@@ -4643,11 +4667,18 @@ p_kwarg 	: p_kw
 
 p_kw		: p_kw_label p_expr
                     {
+                        error_duplicate_pattern_key(p, rb_intern_str(pattern_key_string(p, $1)), &@1);
                         $$ = p3_to_sequence(p3_values(p, 2, (p3_from_node($1)), (p3_from_node($2))));
                     /*% ripper: [$:1, $:2] %*/
                     }
                 | p_kw_label
                     {
+                        ID id = rb_intern_str(pattern_key_string(p, $1));
+                        error_duplicate_pattern_key(p, id, &@1);
+                        if (id && !is_local_id(id)) {
+                            yyerror1(&@1, "key must be valid as local variables");
+                        }
+                        error_duplicate_pattern_variable(p, id, &@1);
                         $$ = p3_to_sequence(p3_values(p, 2, (p3_from_node($1)), (P3_NONE)));
                     /*% ripper: [$:1, Qnil] %*/
                     }
@@ -4660,7 +4691,16 @@ p_kw_label	: tLABEL
                     }
                 | tSTRING_BEG string_contents tLABEL_END
                     {
-                        $$ = $2;
+                        YYLTYPE loc = code_loc_gen(&@1, &@3);
+                        $$ = new_string_literal(p, P3_DYNA_SYMBOL, $2, P3_NONE, &loc);
+                        if ($$->type != PM_SYMBOL_NODE) {
+                            yyerror1(&loc, "symbol literal with interpolation is not allowed");
+                            $$ = new_label(p, rb_intern_str(STR_NEW0()), &loc);
+                        }
+                        else if (rb_enc_str_coderange(pattern_key_string(p, $$)) == ENC_CODERANGE_BROKEN) {
+                            yyerror1(&loc, "invalid symbol");
+                            $$ = new_label(p, rb_intern_str(STR_NEW0()), &loc);
+                        }
                     /*% ripper: $:2 %*/
                     }
                 ;
@@ -10691,6 +10731,32 @@ error_duplicate_pattern_variable(struct parser_params *p, ID id, const YYLTYPE *
     }
 }
 
+static VALUE
+pattern_key_string(struct parser_params *p, pm_node_t *node)
+{
+    pm_symbol_node_t *symbol = (pm_symbol_node_t *)node;
+    rb_encoding *encoding = node->flags & PM_SYMBOL_FLAGS_FORCED_UTF8_ENCODING ? rb_utf8_encoding() :
+        node->flags & PM_SYMBOL_FLAGS_FORCED_BINARY_ENCODING ? rb_ascii8bit_encoding() : p->enc;
+    return rb_enc_str_new((const char *)pm_string_source(&symbol->unescaped),
+                          pm_string_length(&symbol->unescaped), encoding);
+}
+
+static void
+error_duplicate_pattern_key(struct parser_params *p, ID key, const YYLTYPE *loc)
+{
+    if (!p->pktbl) {
+        struct pattern_table *entry = PM_ARENA_ALLOC(p->prism->arena, struct pattern_table);
+        entry->table = p->pktbl = st_init_numtable();
+        entry->next = p->prism->pattern_key_tables;
+        p->prism->pattern_key_tables = entry;
+    }
+    else if (st_is_member(p->pktbl, key)) {
+        yyerror1(loc, "duplicated key name");
+        return;
+    }
+    st_insert(p->pktbl, (st_data_t)key, 0);
+}
+
 /* Does the pattern node bind any (non-private) local variable? */
 static bool
 pattern_has_capture(struct parser_params *p, pm_node_t *node)
@@ -11502,6 +11568,9 @@ parse3_ripper_free_ast(VALUE pointer)
         for (struct pattern_table *entry = q->pattern_tables; entry; entry = entry->next)
             st_free_table(entry->table);
         p->pvtbl = NULL;
+        for (struct pattern_table *entry = q->pattern_key_tables; entry; entry = entry->next)
+            st_free_table(entry->table);
+        p->pktbl = NULL;
         pm_parser_free(q->parser);
         pm_arena_free(q->arena);
         pm_options_free((pm_options_t *)q->options);
@@ -11543,11 +11612,12 @@ rb_ruby_parser_free(void *ptr)
     }
     string_buffer_free(p);
     if (p->delayed.token) rb_parser_string_free(p, p->delayed.token);
-    if (p->pktbl) st_free_table(p->pktbl);
 
 #ifndef RIPPER
     if (p->prism) {
         for (struct pattern_table *entry = p->prism->pattern_tables; entry; entry = entry->next)
+            st_free_table(entry->table);
+        for (struct pattern_table *entry = p->prism->pattern_key_tables; entry; entry = entry->next)
             st_free_table(entry->table);
     }
 #endif
@@ -15472,21 +15542,11 @@ new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *ele
             if (!p3_sequence_p(pair) || p3_sequence_size(pair) < 2)
                 continue;
             p3_value_t token = p3_sequence_at(pair, 0), value = p3_sequence_at(pair, 1);
-            pm_node_t *key = p3_label(q, token, loc);
-            if (key->type != PM_SYMBOL_NODE) {
-                yyerror1(location, "symbol literal with interpolation is not allowed");
-                continue;
-            }
+            pm_node_t *key = p3_to_node(token);
             pm_assoc_node_t *assoc = NEW_PM_NODE(assoc, ASSOC, p3_join(key->location, p3_vloc(value)));
             assoc->key = key;
-            for (uint32_t j = 0; j < n->elements.size; j++) {
-                if (parse3_literal_equal(p, key, ((pm_assoc_node_t *)n->elements.nodes[j])->key))
-                    yyerror1(location, "duplicated key name");
-            }
             assoc->value = p3_as_node(p, value);
             if (!assoc->value) {
-                if (key->type != PM_SYMBOL_NODE)
-                    rb_raise(rb_eSyntaxError, "parse3.y: invalid implicit pattern label");
                 pm_symbol_node_t *symbol = (pm_symbol_node_t *)key;
                 pm_location_t name_loc = symbol->content_loc;
                 pm_local_variable_target_node_t *target =
@@ -15496,11 +15556,7 @@ new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *ele
                 pm_implicit_node_t *implicit = NEW_PM_NODE(implicit, IMPLICIT, name_loc);
                 implicit->value = &target->base;
                 assoc->value = &implicit->base;
-                p3_value_t text = p3_text_new(q, (const char *)pm_string_source(&symbol->unescaped),
-                                        pm_string_length(&symbol->unescaped));
-                ID id = p3_text_intern(text);
-                if (!is_local_id(id)) yyerror1(location, "key must be valid as local variables");
-                error_duplicate_pattern_variable(p, id, location);
+                ID id = rb_intern_str(pattern_key_string(p, key));
                 bool declaration = !lvar_defined(p, id);
                 if (declaration) local_var(p, id);
                 target->depth = declaration ? UINT32_MAX : 0;
