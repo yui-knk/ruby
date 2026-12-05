@@ -1806,8 +1806,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> f_rest_arg f_block_arg opt_comma
 %type <node> f_kwrest
 %type <id>   f_label f_arg_asgn call_op call_op2 reswords relop dot_or_colon
-%type <node> p_kwrest p_kwnorest p_any_kwrest
-%type <value> p_kw_label
+%type <node> p_kwrest p_kwnorest p_any_kwrest p_kw_label
 %type <node> f_no_kwarg f_any_kwrest args_forward excessed_comma
 %type <id>   nonlocal_var def_name
 %type <ctxt> lex_ctxt begin_defined k_class k_module k_END k_rescue k_ensure after_rescue
@@ -4599,24 +4598,24 @@ p_kwarg 	: p_kw
 
 p_kw		: p_kw_label p_expr
                     {
-                        $$ = p3_to_sequence(p3_values(p, 2, ($1), (p3_from_node($2))));
+                        $$ = p3_to_sequence(p3_values(p, 2, (p3_from_node($1)), (p3_from_node($2))));
                     /*% ripper: [$:1, $:2] %*/
                     }
                 | p_kw_label
                     {
-                        $$ = p3_to_sequence(p3_values(p, 2, ($1), (P3_NONE)));
+                        $$ = p3_to_sequence(p3_values(p, 2, (p3_from_node($1)), (P3_NONE)));
                     /*% ripper: [$:1, Qnil] %*/
                     }
                 ;
 
 p_kw_label	: tLABEL
                     {
-                        $$ = p3_from_node(new_label(p, $1, &@1));
+                        $$ = new_label(p, $1, &@1);
 
                     }
                 | tSTRING_BEG string_contents tLABEL_END
                     {
-                        $$ = p3_from_node($2);
+                        $$ = $2;
                     /*% ripper: $:2 %*/
                     }
                 ;
