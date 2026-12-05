@@ -326,7 +326,6 @@ static void parse3_heredoc_start(struct parser_params *p, rb_strterm_heredoc_t *
 static void parse3_string_begin(struct parser_params *p);
 static void parse3_string_boundary(struct parser_params *p, bool before);
 static p3_value_t parse3_string(struct parser_params *p, rb_parser_string_t *string);
-static p3_value_t parse3_value(struct parser_params *p, p3_value_t value);
 static pm_lambda_node_t *new_lambda_body(struct parser_params *p, pm_node_t *body, const YYLTYPE *opening_loc, const YYLTYPE *closing_loc);
 static void parse3_compile_error(struct parser_params *p, const char *format, ...);
 static void parse3_error_at(struct parser_params *p, pm_location_t location, const char *message);
@@ -963,6 +962,7 @@ static pm_node_t *new_if(struct parser_params *p, enum p3_if_kind kind, pm_node_
 static pm_node_t *new_unless(struct parser_params *p, enum p3_unless_kind kind, pm_node_t *predicate_value, pm_node_t *body, pm_node_t *tail, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword, const YYLTYPE *end_keyword);
 static pm_node_t *logop(struct parser_params *p, ID id, pm_node_t *left, pm_node_t *right, const YYLTYPE *op_loc, const YYLTYPE *loc);
 
+static int value_expr(struct parser_params *p, pm_node_t *node);
 static void void_expr(struct parser_params *p, pm_node_t *node);
 static pm_node_t *void_stmts(struct parser_params *p, pm_node_t *node);
 
@@ -971,7 +971,7 @@ static struct p3_sequence *list_append(struct parser_params *p, struct p3_sequen
 static pm_node_t *literal_concat(struct parser_params *p, pm_node_t *left, pm_node_t *right, const YYLTYPE *location);
 
 static pm_node_t *call_bin_op(struct parser_params *p, pm_node_t *recv, ID id, pm_node_t *arg1, const YYLTYPE *op_loc, const YYLTYPE *loc);
-static pm_node_t *call_uni_op(struct parser_params *p, ID operator, pm_node_t *operand, const YYLTYPE *location, const YYLTYPE *operator_loc, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *call_uni_op(struct parser_params *p, ID operator, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *operator_loc, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *method_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *block, const YYLTYPE *location);
 
 static pm_parameters_node_t *new_args(struct parser_params *, struct p3_sequence *, struct p3_sequence *, pm_node_t *, struct p3_sequence *, pm_parameters_node_t *, const YYLTYPE *);
@@ -2134,39 +2134,39 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %rule range_expr(range) <node>
                 : range tDOT2 range
                     {
-                        $$ = p3_to_node(parse3_value(p, p3_from_node($1)));
-                        $$ = p3_to_node(parse3_value(p, p3_from_node($3)));
+                        value_expr(p, $1);
+                        value_expr(p, $3);
                         $$ = new_range(p, P3_DOT2, $1, $3, &@$, &@2);
                     /*% ripper: dot2!($:1, $:3) %*/
                     }
                 | range tDOT3 range
                     {
-                        $$ = p3_to_node(parse3_value(p, p3_from_node($1)));
-                        $$ = p3_to_node(parse3_value(p, p3_from_node($3)));
+                        value_expr(p, $1);
+                        value_expr(p, $3);
                         $$ = new_range(p, P3_DOT3, $1, $3, &@$, &@2);
                     /*% ripper: dot3!($:1, $:3) %*/
                     }
                 | range tDOT2
                     {
-                        $$ = p3_to_node(parse3_value(p, p3_from_node($1)));
+                        value_expr(p, $1);
                         $$ = new_range(p, P3_DOT2, $1, NULL, &@$, &@2);
                     /*% ripper: dot2!($:1, Qnil) %*/
                     }
                 | range tDOT3
                     {
-                        $$ = p3_to_node(parse3_value(p, p3_from_node($1)));
+                        value_expr(p, $1);
                         $$ = new_range(p, P3_DOT3, $1, NULL, &@$, &@2);
                     /*% ripper: dot3!($:1, Qnil) %*/
                     }
                 | tBDOT2 range
                     {
-                        $$ = p3_to_node(parse3_value(p, p3_from_node($2)));
+                        value_expr(p, $2);
                         $$ = new_range(p, P3_DOT2, NULL, $2, &@$, &@1);
                     /*% ripper: dot2!(Qnil, $:2) %*/
                     }
                 | tBDOT3 range
                     {
-                        $$ = p3_to_node(parse3_value(p, p3_from_node($2)));
+                        value_expr(p, $2);
                         $$ = new_range(p, P3_DOT3, NULL, $2, &@$, &@1);
                     /*% ripper: dot3!(Qnil, $:2) %*/
                     }
@@ -2175,7 +2175,8 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %rule value_expr(value) <node>
                 : value
                     {
-                        $$ = p3_to_node(parse3_value(p, p3_from_node($1)));
+                        value_expr(p, $1);
+                        $$ = $1;
                     }
                 ;
 
@@ -2449,7 +2450,7 @@ expr		: command_call
                     }
                 | arg tASSOC[assoc]
                     {
-                        parse3_value(p, p3_from_node($arg));
+                        value_expr(p, $arg);
                     }
                   p_in_kwarg[ctxt] p_pvtbl p_pktbl
                   p_top_expr_body[body]
@@ -2463,7 +2464,7 @@ expr		: command_call
                     }
                 | arg keyword_in
                     {
-                        parse3_value(p, p3_from_node($arg));
+                        value_expr(p, $arg);
                     }
                   p_in_kwarg[ctxt] p_pvtbl p_pktbl
                   p_top_expr_body[body]
@@ -3056,7 +3057,7 @@ arg		: asgn(arg_rhs)
 
 ternary		: arg '?' arg '\n'? ':' arg
                     {
-                        $$ = p3_to_node(parse3_value(p, p3_from_node($1)));
+                        value_expr(p, $1);
                         $$ = new_if(p, P3_IFOP, $1, $3, $6, &@$, NULL, &@2, &@5);
                     /*% ripper: ifop!($:1, $:3, $:6) %*/
                     }
@@ -3137,12 +3138,13 @@ aref_args	: none
 
 arg_rhs 	: arg   %prec tOP_ASGN
                     {
-                        $$ = p3_to_node(parse3_value(p, p3_from_node($1)));
+                        value_expr(p, $1);
+                        $$ = $1;
                     }
                 | arg modifier_rescue after_rescue arg
                     {
                         p->ctxt.in_rescue = $<ctxt>3.in_rescue;
-                        $$ = p3_to_node(parse3_value(p, p3_from_node($1)));
+                        value_expr(p, $1);
                         $$ = new_rescue_mod(p, $1, $4, &@$, &@2);
                     /*% ripper: rescue_mod!($:1, $:4) %*/
                     }
@@ -9667,8 +9669,8 @@ call_bin_op(struct parser_params *p, pm_node_t *recv, ID id, pm_node_t *arg1,
     struct parse3_data *q = p->prism;
     pm_call_node_t *expr;
 
-    parse3_value(p, p3_from_node(recv));
-    parse3_value(p, p3_from_node(arg1));
+    value_expr(p, recv);
+    value_expr(p, arg1);
     expr = NEW_PM_NODE(call, CALL, p3_join(recv->location, arg1->location));
     expr->receiver = recv;
     expr->name = p3_name(q, id);
@@ -9678,12 +9680,12 @@ call_bin_op(struct parser_params *p, pm_node_t *recv, ID id, pm_node_t *arg1,
 }
 
 static pm_node_t *
-call_uni_op(struct parser_params *p, ID operator, pm_node_t *operand, const YYLTYPE *location,
+call_uni_op(struct parser_params *p, ID operator, pm_node_t *value, const YYLTYPE *location,
             const YYLTYPE *operator_loc, const YYLTYPE *opening, const YYLTYPE *closing)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
-    pm_node_t *value = p3_as_node(p, parse3_value(p, p3_from_node(operand)));
+    value_expr(p, value);
     const char *op = rb_id2name(operator);
     pm_node_t *number =
         value && value->type == PM_IMAGINARY_NODE ? ((pm_imaginary_node_t *)value)->numeric : value;
@@ -9702,7 +9704,7 @@ call_uni_op(struct parser_params *p, ID operator, pm_node_t *operand, const YYLT
         number->location = loc;
         if (value != number)
             number->location.length--;
-        return operand;
+        return value;
     }
     if (strcmp(op, "not") == 0 || strcmp(op, "!") == 0)
         p3_predicate(p, value, COND_IN_OP, true);
@@ -10371,7 +10373,7 @@ logop(struct parser_params *p, ID id, pm_node_t *left, pm_node_t *right,
 {
     struct parse3_data *q = p->prism;
 
-    parse3_value(p, p3_from_node(left));
+    value_expr(p, left);
     if (id == idAND || id == idANDOP) {
         pm_and_node_t *op = NEW_PM_NODE(and, AND, p3_join(left->location, right->location));
         op->left = left;
@@ -13655,13 +13657,15 @@ p3_void_value(pm_node_t *node)
     }
 }
 
-static p3_value_t
-parse3_value(struct parser_params *p, p3_value_t value)
+static int
+value_expr(struct parser_params *p, pm_node_t *node)
 {
-    pm_node_t *invalid = p3_void_value(p3_as_node(p, value));
-    if (invalid)
+    pm_node_t *invalid = p3_void_value(node);
+    if (invalid) {
         compile_error(p, "void value expression");
-    return value;
+        return FALSE;
+    }
+    return TRUE;
 }
 
 struct p3_exits {
