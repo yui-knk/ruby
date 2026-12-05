@@ -98,7 +98,7 @@ static const YYLTYPE NULL_LOC = {0};
 struct parse3_data;
 struct def_head;
 struct lex_context;
-enum p3_value_kind { P3_ABSENT, P3_FALSE_VALUE, P3_NODE, P3_TEXT, P3_NUMBER, P3_SEQUENCE };
+enum p3_value_kind { P3_ABSENT, P3_NODE, P3_TEXT, P3_NUMBER, P3_SEQUENCE };
 struct p3_token {
     const char *bytes;
     size_t length;
@@ -143,9 +143,7 @@ struct p3_context;
 struct pattern_table { st_table *table; struct pattern_table *next; };
 struct p3_delimiter { pm_node_t *node; pm_location_t opening, closing; struct p3_delimiter *next; };
 #define P3_NONE ((p3_value_t){0})
-#define P3_FALSE ((p3_value_t){.kind = P3_FALSE_VALUE})
 static inline bool p3_none_p(p3_value_t v) { return v.kind == P3_ABSENT; }
-static inline bool p3_false_p(p3_value_t v) { return v.kind == P3_FALSE_VALUE; }
 static inline bool p3_sequence_p(p3_value_t v) { return v.kind == P3_SEQUENCE; }
 static inline bool p3_text_p(p3_value_t v) { return v.kind == P3_TEXT; }
 static inline p3_value_t p3_number(int n) { return (p3_value_t){.kind = P3_NUMBER, .number = n}; }
@@ -14253,9 +14251,9 @@ arg_paren(struct parser_params *p, p3_value_t arguments, const YYLTYPE *location
           const YYLTYPE *closing_loc)
 {
     struct parse3_data *q = p->prism;
-    p3_value_t args = p3_sequence_p(arguments)        ? arguments
-                 : p3_none_p(arguments) || p3_false_p(arguments) ? p3_values(p, 0)
-                                                 : p3_values(p, 1, arguments);
+    p3_value_t args = p3_sequence_p(arguments) ? arguments
+                   : p3_none_p(arguments)     ? p3_values(p, 0)
+                                             : p3_values(p, 1, arguments);
     pm_location_t opening = p3_loc(q, opening_loc), closing = p3_loc(q, closing_loc);
     args.sequence->opening = opening;
     args.sequence->closing = closing;
