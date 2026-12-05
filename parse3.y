@@ -232,195 +232,94 @@ static void p3_print_semantic(struct parser_params *p, p3_value_t value);
 static pm_node_t *new_required_arg(struct parser_params *p, ID id, const YYLTYPE *location);
 static pm_node_t *new_block_local(struct parser_params *p, ID id, const YYLTYPE *location);
 static pm_node_t *new_label(struct parser_params *p, ID id, const YYLTYPE *location);
-static pm_node_t *new_pinned_variable(struct parser_params *p, ID id, const YYLTYPE *location,
-    const YYLTYPE *operator, const YYLTYPE *name_location);
-static pm_node_t *
-new_vcall(struct parser_params *p, ID id, const YYLTYPE *location);
+static pm_node_t *new_pinned_variable(struct parser_params *p, ID id, const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
+static pm_node_t *new_vcall(struct parser_params *p, ID id, const YYLTYPE *location);
 static pm_node_t *p3_new_statements(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *p3_new_program(struct parser_params *p, pm_node_t *statements_value, const YYLTYPE *location);
-static struct p3_sequence *
-new_list(struct parser_params *p, const YYLTYPE *location);
+static struct p3_sequence *new_list(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *new_block_pass(struct parser_params *p, pm_node_t *expression, const YYLTYPE *operator, const YYLTYPE *location);
-static struct p3_sequence *
-args_add_block(struct parser_params *p, struct p3_sequence *arguments, pm_node_t *block, const YYLTYPE *location);
-static struct p3_sequence *
-arg_paren(struct parser_params *p, p3_value_t arguments, const YYLTYPE *location, const YYLTYPE *opening_loc,
-          const YYLTYPE *closing_loc);
-static pm_node_t *
-new_fcall(struct parser_params *p, ID name_value, const YYLTYPE *location);
-static pm_node_t *
-method_add_arg(struct parser_params *p, pm_node_t *call, struct p3_sequence *arguments_value, const YYLTYPE *location);
+static struct p3_sequence *args_add_block(struct parser_params *p, struct p3_sequence *arguments, pm_node_t *block, const YYLTYPE *location);
+static struct p3_sequence *arg_paren(struct parser_params *p, p3_value_t arguments, const YYLTYPE *location, const YYLTYPE *opening_loc, const YYLTYPE *closing_loc);
+static pm_node_t *new_fcall(struct parser_params *p, ID name_value, const YYLTYPE *location);
+static pm_node_t *method_add_arg(struct parser_params *p, pm_node_t *call, struct p3_sequence *arguments_value, const YYLTYPE *location);
 static int parse3_node_line(struct parser_params *p, const pm_node_t *node);
 static pm_node_t *new_capture_pattern(struct parser_params *p, pm_node_t *value, pm_node_t *target, const YYLTYPE *op_loc, const YYLTYPE *loc);
 static pm_node_t *new_alt_pattern(struct parser_params *p, pm_node_t *left, pm_node_t *right, const YYLTYPE *operator, const YYLTYPE *location);
 static pm_node_t *new_splat(struct parser_params *p, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *operator);
-static pm_node_t *new_no_keywords(struct parser_params *p, const YYLTYPE *location, const YYLTYPE *operator,
-    const YYLTYPE *keyword);
+static pm_node_t *new_no_keywords(struct parser_params *p, const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *keyword);
 enum p3_const_ref_kind { P3_CONST_PATH_FIELD, P3_CONST_PATH_REF, P3_CONST_REF, P3_TOP_CONST_FIELD, P3_TOP_CONST_REF };
-static pm_node_t *
-new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *parent, ID name,
-              const YYLTYPE *location, const YYLTYPE *delimiter, const YYLTYPE *name_location);
-static pm_node_t *
-new_call(struct parser_params *p, pm_node_t *receiver, ID operator, ID name, struct p3_sequence *arguments,
-    const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location);
-static pm_node_t *
-new_field(struct parser_params *p, pm_node_t *receiver_value, ID operator, ID name_value,
-    const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location);
+static pm_node_t *new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *parent, ID name, const YYLTYPE *location, const YYLTYPE *delimiter, const YYLTYPE *name_location);
+static pm_node_t *new_call(struct parser_params *p, pm_node_t *receiver, ID operator, ID name, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location);
+static pm_node_t *new_field(struct parser_params *p, pm_node_t *receiver_value, ID operator, ID name_value, const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location);
 enum p3_aref_kind { P3_AREF, P3_AREF_FIELD };
-static pm_node_t *
-new_aref(struct parser_params *p, enum p3_aref_kind kind, pm_node_t *receiver, struct p3_sequence *arguments,
-         const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
-static struct p3_sequence *
-args_add_star(struct parser_params *p, p3_value_t list_value, pm_node_t *value, const YYLTYPE *location,
-              const YYLTYPE *operator);
-static struct p3_sequence *
-mlhs_add_post(struct parser_params *p, struct p3_sequence *head, struct p3_sequence *post, const YYLTYPE *location);
-static pm_node_t *
-new_mlhs_paren(struct parser_params *p, p3_value_t elements, const YYLTYPE *location, const YYLTYPE *opening,
-               const YYLTYPE *closing);
-static struct p3_sequence *
-new_mrhs(struct parser_params *p, struct p3_sequence *elements, const YYLTYPE *location);
-static pm_node_t *
-new_args_forward(struct parser_params *p, const YYLTYPE *location);
-static pm_node_t *
-new_array(struct parser_params *p, struct p3_sequence *elements_value, const YYLTYPE *location, const YYLTYPE *opening,
-          const YYLTYPE *closing);
-static pm_node_t *
-new_assoc(struct parser_params *p, p3_value_t key_value, pm_node_t *value_value, const YYLTYPE *operator, const YYLTYPE *location);
-static pm_node_t *
-new_assoc_splat(struct parser_params *p, pm_node_t *value_value, const YYLTYPE *location, const YYLTYPE *operator);
+static pm_node_t *new_aref(struct parser_params *p, enum p3_aref_kind kind, pm_node_t *receiver, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static struct p3_sequence *args_add_star(struct parser_params *p, p3_value_t list_value, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *operator);
+static struct p3_sequence *mlhs_add_post(struct parser_params *p, struct p3_sequence *head, struct p3_sequence *post, const YYLTYPE *location);
+static pm_node_t *new_mlhs_paren(struct parser_params *p, p3_value_t elements, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static struct p3_sequence *new_mrhs(struct parser_params *p, struct p3_sequence *elements, const YYLTYPE *location);
+static pm_node_t *new_args_forward(struct parser_params *p, const YYLTYPE *location);
+static pm_node_t *new_array(struct parser_params *p, struct p3_sequence *elements_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_assoc(struct parser_params *p, p3_value_t key_value, pm_node_t *value_value, const YYLTYPE *operator, const YYLTYPE *location);
+static pm_node_t *new_assoc_splat(struct parser_params *p, pm_node_t *value_value, const YYLTYPE *location, const YYLTYPE *operator);
 enum p3_hash_kind { P3_BARE_ASSOC_HASH, P3_HASH };
 enum p3_dot2_kind { P3_DOT2, P3_DOT3 };
-static pm_node_t *
-new_range(struct parser_params *p, enum p3_dot2_kind kind, pm_node_t *left, pm_node_t *right, const YYLTYPE *location,
-          const YYLTYPE *operator);
-static pm_node_t *
-new_paren(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *opening,
-          const YYLTYPE *closing);
-static pm_node_t *
-new_string_content(struct parser_params *p, const YYLTYPE *location);
-static pm_node_t *
-string_append(struct parser_params *p, pm_node_t *string, pm_node_t *part_value, const YYLTYPE *location);
+static pm_node_t *new_range(struct parser_params *p, enum p3_dot2_kind kind, pm_node_t *left, pm_node_t *right, const YYLTYPE *location, const YYLTYPE *operator);
+static pm_node_t *new_paren(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_string_content(struct parser_params *p, const YYLTYPE *location);
+static pm_node_t *string_append(struct parser_params *p, pm_node_t *string, pm_node_t *part_value, const YYLTYPE *location);
 enum p3_string_literal_kind { P3_DYNA_SYMBOL, P3_REGEXP_LITERAL, P3_STRING_LITERAL, P3_XSTRING_LITERAL };
-static pm_node_t *
-new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, p3_value_t options_value, const YYLTYPE *location);
-static pm_node_t *
-new_symbol(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *name_location);
-static pm_node_t *
-new_embexpr(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *opening,
-            const YYLTYPE *closing);
-static pm_node_t *
-new_dvar(struct parser_params *p, pm_node_t *variable, const YYLTYPE *location, const YYLTYPE *operator);
+static pm_node_t *new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, p3_value_t options_value, const YYLTYPE *location);
+static pm_node_t *new_symbol(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *name_location);
+static pm_node_t *new_embexpr(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_dvar(struct parser_params *p, pm_node_t *variable, const YYLTYPE *location, const YYLTYPE *operator);
 static p3_value_t p3_empty_word_list(struct parser_params *p, const YYLTYPE *location);
 enum p3_words_add_kind { P3_QSYMBOLS_ADD, P3_QWORDS_ADD, P3_SYMBOLS_ADD, P3_WORDS_ADD };
 static p3_value_t p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, p3_value_t words, p3_value_t word_value, const YYLTYPE *location);
 enum p3_if_kind { P3_ELSIF, P3_IF, P3_IF_MOD, P3_IFOP };
 enum p3_unless_kind { P3_UNLESS, P3_UNLESS_MOD };
-static pm_node_t *
-new_else(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword);
+static pm_node_t *new_else(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword);
 enum p3_while_kind { P3_UNTIL, P3_UNTIL_MOD, P3_WHILE, P3_WHILE_MOD };
-static pm_node_t *
-new_while(struct parser_params *p, enum p3_while_kind kind, pm_node_t *predicate_value, pm_node_t *body,
-          const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword);
-static pm_node_t *
-new_return(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
-static pm_node_t *
-new_break(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
-static pm_node_t *
-new_next(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
-static pm_node_t *
-new_redo(struct parser_params *p, const YYLTYPE *location);
-static pm_node_t *
-new_retry(struct parser_params *p, const YYLTYPE *location);
-static pm_node_t *
-new_yield(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
-static pm_node_t *
-new_super(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
-static pm_node_t *
-new_zsuper(struct parser_params *p, const YYLTYPE *location);
-static pm_node_t *new_opt_arg(struct parser_params *p, ID name, pm_node_t *value,
-    const YYLTYPE *operator, const YYLTYPE *location, const YYLTYPE *name_location);
-static pm_node_t *
-new_rest_arg(struct parser_params *p, ID name_value,
-    const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
-static pm_node_t *
-new_kwrest_arg(struct parser_params *p, ID name_value,
-    const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
-static pm_node_t *
-new_block_arg(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *operator,
-              const YYLTYPE *name_location);
-static pm_node_t *
-new_implicit_rest(struct parser_params *p, const YYLTYPE *location);
-static pm_node_t *
-new_block_parameters(struct parser_params *p, pm_node_t *parameters, struct p3_sequence *locals,
-                     const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_while(struct parser_params *p, enum p3_while_kind kind, pm_node_t *predicate_value, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword);
+static pm_node_t *new_return(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
+static pm_node_t *new_break(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
+static pm_node_t *new_next(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
+static pm_node_t *new_redo(struct parser_params *p, const YYLTYPE *location);
+static pm_node_t *new_retry(struct parser_params *p, const YYLTYPE *location);
+static pm_node_t *new_yield(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
+static pm_node_t *new_super(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
+static pm_node_t *new_zsuper(struct parser_params *p, const YYLTYPE *location);
+static pm_node_t *new_opt_arg(struct parser_params *p, ID name, pm_node_t *value, const YYLTYPE *operator, const YYLTYPE *location, const YYLTYPE *name_location);
+static pm_node_t *new_rest_arg(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
+static pm_node_t *new_kwrest_arg(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
+static pm_node_t *new_block_arg(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
+static pm_node_t *new_implicit_rest(struct parser_params *p, const YYLTYPE *location);
+static pm_node_t *new_block_parameters(struct parser_params *p, pm_node_t *parameters, struct p3_sequence *locals, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 enum p3_brace_block_kind { P3_BRACE_BLOCK, P3_DO_BLOCK };
-static pm_node_t *
-new_iter(struct parser_params *p, enum p3_brace_block_kind kind, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location);
-static pm_node_t *
-new_lambda(struct parser_params *p, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location,
-           const YYLTYPE *operator);
+static pm_node_t *new_iter(struct parser_params *p, enum p3_brace_block_kind kind, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location);
+static pm_node_t *new_lambda(struct parser_params *p, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *operator);
 enum p3_def_kind { P3_DEF, P3_DEFS };
-static struct def_head *new_def_head(struct parser_params *p, pm_node_t *receiver,
-    ID name, struct lex_context ctxt, const YYLTYPE *keyword, const YYLTYPE *operator_location, const YYLTYPE *name_location);
-static pm_node_t *new_defn(struct parser_params *p, struct def_head *head, pm_node_t *parameters, pm_node_t *body,
-    bool endless, const YYLTYPE *location, const YYLTYPE *ending);
-static pm_node_t *
-new_class(struct parser_params *p, pm_node_t *name, pm_node_t *superclass, pm_node_t *body, const YYLTYPE *location,
-          const YYLTYPE *keyword, const YYLTYPE *operator, const YYLTYPE *end_keyword);
-static pm_node_t *
-new_module(struct parser_params *p, pm_node_t *name, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword,
-           const YYLTYPE *end_keyword);
-static pm_node_t *
-new_sclass(struct parser_params *p, pm_node_t *receiver, pm_node_t *body, const YYLTYPE *location,
-           const YYLTYPE *keyword, const YYLTYPE *operator, const YYLTYPE *end_keyword);
-static pm_node_t *
-new_preexe(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *opening,
-           const YYLTYPE *closing);
-static pm_node_t *
-new_postexe(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword,
-            const YYLTYPE *opening, const YYLTYPE *closing);
-static pm_node_t *
-new_alias(struct parser_params *p, pm_node_t *new_name, pm_node_t *old_name, const YYLTYPE *location,
-          const YYLTYPE *keyword);
-static pm_node_t *
-new_valias(struct parser_params *p, ID new_name, pm_node_t *old_name, const YYLTYPE *location,
-           const YYLTYPE *keyword, const YYLTYPE *name_location);
-static pm_node_t *
-new_undef(struct parser_params *p, struct p3_sequence *names, const YYLTYPE *location, const YYLTYPE *keyword);
-static pm_node_t *
-new_ensure(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword);
-static pm_node_t *
-new_resbody(struct parser_params *p, struct p3_sequence *exceptions, pm_node_t *reference, pm_node_t *body,
-            pm_node_t *subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *operator,
-            const YYLTYPE *then_keyword);
-static pm_node_t *
-new_rescue_mod(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_body, const YYLTYPE *location,
-               const YYLTYPE *keyword);
-static pm_node_t *
-new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *keyword,
-          const YYLTYPE *opening, const YYLTYPE *closing);
-static pm_node_t *new_match(struct parser_params *p, pm_node_t *value, pm_node_t *pattern, bool required,
-    const YYLTYPE *location, const YYLTYPE *operator);
+static struct def_head *new_def_head(struct parser_params *p, pm_node_t *receiver, ID name, struct lex_context ctxt, const YYLTYPE *keyword, const YYLTYPE *operator_location, const YYLTYPE *name_location);
+static pm_node_t *new_defn(struct parser_params *p, struct def_head *head, pm_node_t *parameters, pm_node_t *body, bool endless, const YYLTYPE *location, const YYLTYPE *ending);
+static pm_node_t *new_class(struct parser_params *p, pm_node_t *name, pm_node_t *superclass, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *operator, const YYLTYPE *end_keyword);
+static pm_node_t *new_module(struct parser_params *p, pm_node_t *name, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *end_keyword);
+static pm_node_t *new_sclass(struct parser_params *p, pm_node_t *receiver, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *operator, const YYLTYPE *end_keyword);
+static pm_node_t *new_preexe(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_postexe(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_alias(struct parser_params *p, pm_node_t *new_name, pm_node_t *old_name, const YYLTYPE *location, const YYLTYPE *keyword);
+static pm_node_t *new_valias(struct parser_params *p, ID new_name, pm_node_t *old_name, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *name_location);
+static pm_node_t *new_undef(struct parser_params *p, struct p3_sequence *names, const YYLTYPE *location, const YYLTYPE *keyword);
+static pm_node_t *new_ensure(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword);
+static pm_node_t *new_resbody(struct parser_params *p, struct p3_sequence *exceptions, pm_node_t *reference, pm_node_t *body, pm_node_t *subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *operator, const YYLTYPE *then_keyword);
+static pm_node_t *new_rescue_mod(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_body, const YYLTYPE *location, const YYLTYPE *keyword);
+static pm_node_t *new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_match(struct parser_params *p, pm_node_t *value, pm_node_t *pattern, bool required, const YYLTYPE *location, const YYLTYPE *operator);
 enum p3_when_kind { P3_IN, P3_WHEN };
-static struct p3_sequence *
-new_case_branch(struct parser_params *p, enum p3_when_kind kind, p3_value_t conditions, pm_node_t *body,
-                p3_value_t subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
-static pm_node_t *
-new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *conditions_value, const YYLTYPE *location,
-         const YYLTYPE *keyword, const YYLTYPE *end_keyword);
-static pm_node_t *
-new_for(struct parser_params *p, p3_value_t index, pm_node_t *collection, pm_node_t *body, const YYLTYPE *location,
-        const YYLTYPE *for_keyword, const YYLTYPE *in_keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword);
-static pm_node_t *
-new_aryptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *pre, pm_node_t *rest_value,
-           struct p3_sequence *post, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
-static pm_node_t *
-new_fndptn(struct parser_params *p, pm_node_t *constant, pm_node_t *left_value, struct p3_sequence *requireds,
-           pm_node_t *right_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
-static pm_node_t *
-new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *elements, pm_node_t *rest_value,
-           const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static struct p3_sequence *new_case_branch(struct parser_params *p, enum p3_when_kind kind, p3_value_t conditions, pm_node_t *body, p3_value_t subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
+static pm_node_t *new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *conditions_value, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *end_keyword);
+static pm_node_t *new_for(struct parser_params *p, p3_value_t index, pm_node_t *collection, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *for_keyword, const YYLTYPE *in_keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword);
+static pm_node_t *new_aryptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *pre, pm_node_t *rest_value, struct p3_sequence *post, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_fndptn(struct parser_params *p, pm_node_t *constant, pm_node_t *left_value, struct p3_sequence *requireds, pm_node_t *right_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *elements, pm_node_t *rest_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static p3_value_t p3_values(struct parser_params *p, size_t count, ...);
 static p3_value_t parse3_scan(struct parser_params *p, int kind, p3_value_t raw);
 static void parse3_heredoc_start(struct parser_params *p, rb_strterm_heredoc_t *here);
@@ -1054,70 +953,45 @@ anddot_multiple_assignment_check(struct parser_params* p, const YYLTYPE *loc, ID
 #endif
 
 
-static pm_node_t *
-new_if(struct parser_params *p, enum p3_if_kind kind, pm_node_t *predicate_value, pm_node_t *body, pm_node_t *tail,
-       const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword, const YYLTYPE *end_keyword);
-static pm_node_t *
-new_unless(struct parser_params *p, enum p3_unless_kind kind, pm_node_t *predicate_value, pm_node_t *body,
-           pm_node_t *tail, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword,
-           const YYLTYPE *end_keyword);
+static pm_node_t *new_if(struct parser_params *p, enum p3_if_kind kind, pm_node_t *predicate_value, pm_node_t *body, pm_node_t *tail, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword, const YYLTYPE *end_keyword);
+static pm_node_t *new_unless(struct parser_params *p, enum p3_unless_kind kind, pm_node_t *predicate_value, pm_node_t *body, pm_node_t *tail, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword, const YYLTYPE *end_keyword);
 static pm_node_t *logop(struct parser_params *p, ID id, pm_node_t *left, pm_node_t *right, const YYLTYPE *op_loc, const YYLTYPE *loc);
 
 static void void_expr(struct parser_params *p, pm_node_t *node);
 static pm_node_t *void_stmts(struct parser_params *p, pm_node_t *node);
 
-static pm_node_t *block_append(struct parser_params *p, pm_node_t *statements, pm_node_t *statement,
-    const YYLTYPE *location, bool preceding_semicolon);
-static struct p3_sequence *
-list_append(struct parser_params *p, struct p3_sequence *list, p3_value_t item, const YYLTYPE *location);
-static pm_node_t *
-literal_concat(struct parser_params *p, pm_node_t *left, pm_node_t *right, const YYLTYPE *location);
+static pm_node_t *block_append(struct parser_params *p, pm_node_t *statements, pm_node_t *statement, const YYLTYPE *location, bool preceding_semicolon);
+static struct p3_sequence *list_append(struct parser_params *p, struct p3_sequence *list, p3_value_t item, const YYLTYPE *location);
+static pm_node_t *literal_concat(struct parser_params *p, pm_node_t *left, pm_node_t *right, const YYLTYPE *location);
 
 static pm_node_t *call_bin_op(struct parser_params *p, pm_node_t *recv, ID id, pm_node_t *arg1, const YYLTYPE *op_loc, const YYLTYPE *loc);
-static pm_node_t *
-call_uni_op(struct parser_params *p, ID operator, pm_node_t *operand, const YYLTYPE *location,
-            const YYLTYPE *operator_loc, const YYLTYPE *opening, const YYLTYPE *closing);
-static pm_node_t *
-method_add_block(struct parser_params *p, pm_node_t *call, pm_node_t *block, const YYLTYPE *location);
+static pm_node_t *call_uni_op(struct parser_params *p, ID operator, pm_node_t *operand, const YYLTYPE *location, const YYLTYPE *operator_loc, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *method_add_block(struct parser_params *p, pm_node_t *call, pm_node_t *block, const YYLTYPE *location);
 
 static pm_node_t *new_args(struct parser_params *, struct p3_sequence *, struct p3_sequence *, pm_node_t *, struct p3_sequence *, pm_node_t *, const YYLTYPE *);
 static pm_node_t *new_args_tail(struct parser_params *p, struct p3_sequence *keywords, pm_node_t *kwrest, pm_node_t *block, const YYLTYPE *location);
-static pm_node_t *new_kw_arg(struct parser_params *p, ID name, pm_node_t *value,
-    const YYLTYPE *location, const YYLTYPE *name_location);
+static pm_node_t *new_kw_arg(struct parser_params *p, ID name, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *name_location);
 
-static pm_node_t *
-gettable(struct parser_params *p, ID id, const YYLTYPE *location);
-static pm_node_t *
-assignable(struct parser_params *p, ID id, const YYLTYPE *location);
+static pm_node_t *gettable(struct parser_params *p, ID id, const YYLTYPE *location);
+static pm_node_t *assignable(struct parser_params *p, ID id, const YYLTYPE *location);
 
 static VALUE parse3_backref_error(struct parser_params *p, pm_node_t *node);
-static pm_node_t *
-node_assign(struct parser_params *p, p3_value_t lhs, p3_value_t rhs, enum rb_parser_shareability shareability,
-            const YYLTYPE *location, const YYLTYPE *operator);
+static pm_node_t *node_assign(struct parser_params *p, p3_value_t lhs, p3_value_t rhs, enum rb_parser_shareability shareability, const YYLTYPE *location, const YYLTYPE *operator);
 
-static pm_node_t *
-new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_node_t *rhs, enum rb_parser_shareability shareability,
-    const YYLTYPE *location, const YYLTYPE *operator_location);
-static pm_node_t *
-new_bodystmt(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_value, pm_node_t *otherwise_value,
-             pm_node_t *ensure, const YYLTYPE *location, const YYLTYPE *else_keyword);
+static pm_node_t *new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_node_t *rhs, enum rb_parser_shareability shareability, const YYLTYPE *location, const YYLTYPE *operator_location);
+static pm_node_t *new_bodystmt(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_value, pm_node_t *otherwise_value, pm_node_t *ensure, const YYLTYPE *location, const YYLTYPE *else_keyword);
 
 static pm_node_t *const_decl(struct parser_params *p, pm_node_t *node, const YYLTYPE *location);
 
-static pm_node_t *
-new_hash(struct parser_params *p, enum p3_hash_kind kind, struct p3_sequence *elements, const YYLTYPE *location,
-         const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_hash(struct parser_params *p, enum p3_hash_kind kind, struct p3_sequence *elements, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 
-static pm_node_t *
-new_defined(struct parser_params *p, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *keyword,
-            const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_defined(struct parser_params *p, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing);
 
 static pm_node_t *match_op(struct parser_params *p, pm_node_t *node1, pm_node_t *node2, const YYLTYPE *op_loc, const YYLTYPE *loc);
 
 static void reg_fragment_setenc(struct parser_params* p, rb_parser_string_t *str, int options);
 
-static pm_node_t *
-heredoc_dedent(struct parser_params *p, pm_node_t *string, int indent, const YYLTYPE *location);
+static pm_node_t *heredoc_dedent(struct parser_params *p, pm_node_t *string, int indent, const YYLTYPE *location);
 
 
 #ifdef RIPPER
