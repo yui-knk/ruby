@@ -2562,7 +2562,7 @@ expr		: command_call
                     }
                 | arg tASSOC[assoc]
                     {
-                        (void)parse3_value(p, p3_from_node($arg));
+                        parse3_value(p, p3_from_node($arg));
                     }
                   p_in_kwarg[ctxt] p_pvtbl p_pktbl
                   p_top_expr_body[body]
@@ -2576,7 +2576,7 @@ expr		: command_call
                     }
                 | arg keyword_in
                     {
-                        (void)parse3_value(p, p3_from_node($arg));
+                        parse3_value(p, p3_from_node($arg));
                     }
                   p_in_kwarg[ctxt] p_pvtbl p_pktbl
                   p_top_expr_body[body]
@@ -9775,8 +9775,8 @@ call_bin_op(struct parser_params *p, pm_node_t *recv, ID id, pm_node_t *arg1,
     struct parse3_data *q = p->prism;
     pm_call_node_t *expr;
 
-    (void)parse3_value(p, p3_from_node(recv));
-    (void)parse3_value(p, p3_from_node(arg1));
+    parse3_value(p, p3_from_node(recv));
+    parse3_value(p, p3_from_node(arg1));
     expr = NEW_PM_NODE(call, CALL, p3_join(recv->location, arg1->location));
     expr->receiver = recv;
     expr->name = p3_name(q, id);
@@ -10479,7 +10479,7 @@ logop(struct parser_params *p, ID id, pm_node_t *left, pm_node_t *right,
 {
     struct parse3_data *q = p->prism;
 
-    (void)parse3_value(p, p3_from_node(left));
+    parse3_value(p, p3_from_node(left));
     if (id == idAND || id == idANDOP) {
         pm_and_node_t *op = NEW_PM_NODE(and, AND, p3_join(left->location, right->location));
         op->left = left;
