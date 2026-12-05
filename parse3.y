@@ -3068,8 +3068,8 @@ arg		: asgn(arg_rhs)
                 | keyword_defined '\n'? begin_defined arg
                     {
                         p->ctxt.in_defined = $3.in_defined;
-                        p->ctxt.has_trailing_semicolon = $3.has_trailing_semicolon;
                         $$ = new_defined(p, $4, &@$, &@1, NULL, NULL);
+                        p->ctxt.has_trailing_semicolon = $3.has_trailing_semicolon;
                     /*% ripper: defined!($:4) %*/
                     }
                 | def_endless_method(endless_arg)
@@ -3151,8 +3151,8 @@ aref_args	: none
                     }
                 | assocs trailer
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
                         pm_node_t *hash = new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL);
+                        struct p3_sequence *list = new_list(p, &@$);
                         $$ = list_append(p, list, p3_from_node(hash), &@$);
                     /*% ripper: args_add!(args_new!, bare_assoc_hash!($:1)) %*/
                     }
@@ -3212,8 +3212,8 @@ opt_call_args	: none
                     }
                 | assocs ','
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
                         pm_node_t *hash = new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL);
+                        struct p3_sequence *list = new_list(p, &@$);
                         $$ = list_append(p, list, p3_from_node(hash), &@$);
                     /*% ripper: args_add!(args_new!, bare_assoc_hash!($:1)) %*/
                     }
@@ -3238,8 +3238,8 @@ call_args	: value_expr(command)
                     }
                 | assocs opt_block_arg
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
                         pm_node_t *hash = new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL);
+                        struct p3_sequence *list = new_list(p, &@$);
                         struct p3_sequence *list2 = list_append(p, list, p3_from_node(hash), &@$);
                         $$ = args_add_block(p, list2, $2, &@$);
                     /*% ripper: args_add_block!(args_add!(args_new!, bare_assoc_hash!($:1)), $:2) %*/
@@ -3485,8 +3485,8 @@ primary		: inline_primary
             | keyword_defined[kw] '\n'? '(' begin_defined[ctxt] expr[arg] rparen
                 {
                     p->ctxt.in_defined = $ctxt.in_defined;
-                    p->ctxt.has_trailing_semicolon = $ctxt.has_trailing_semicolon;
                     $$ = new_defined(p, $arg, &@$, &@kw, &@3, &@rparen);
+                    p->ctxt.has_trailing_semicolon = $ctxt.has_trailing_semicolon;
                 /*% ripper: defined!($:arg) %*/
                 }
             | keyword_not[kw] '(' expr[arg] rparen
@@ -3592,12 +3592,12 @@ primary		: inline_primary
               bodystmt
               k_end
                 {
+                    $$ = new_class(p, $cpath, $superclass, $bodystmt, &@$, &@k_class, &$<token_loc>superclass, &@k_end);
                     local_pop(p);
                     p->ctxt.in_class = $k_class.in_class;
                     p->ctxt.cant_return = $k_class.cant_return;
                     p->ctxt.shareable_constant_value = $k_class.shareable_constant_value;
                     p->ctxt.in_rescue = $k_class.in_rescue;
-                    $$ = new_class(p, $cpath, $superclass, $bodystmt, &@$, &@k_class, &$<token_loc>superclass, &@k_end);
                 /*% ripper: class!($:cpath, $:superclass, $:bodystmt) %*/
                 }
             | k_class tLSHFT {} expr_value
@@ -3609,13 +3609,13 @@ primary		: inline_primary
               bodystmt
               k_end
                 {
+                    $$ = new_sclass(p, $expr_value, $bodystmt, &@$, &@k_class, &@tLSHFT, &@k_end);
                     local_pop(p);
                     p->ctxt.in_def = $k_class.in_def;
                     p->ctxt.in_class = $k_class.in_class;
                     p->ctxt.cant_return = $k_class.cant_return;
                     p->ctxt.shareable_constant_value = $k_class.shareable_constant_value;
                     p->ctxt.in_rescue = $k_class.in_rescue;
-                    $$ = new_sclass(p, $expr_value, $bodystmt, &@$, &@k_class, &@tLSHFT, &@k_end);
                 /*% ripper: sclass!($:expr_value, $:bodystmt) %*/
                 }
             | k_module cpath
@@ -3625,12 +3625,12 @@ primary		: inline_primary
               bodystmt
               k_end
                 {
+                    $$ = new_module(p, $cpath, $bodystmt, &@$, &@k_module, &@k_end);
                     local_pop(p);
                     p->ctxt.in_class = $k_module.in_class;
                     p->ctxt.cant_return = $k_module.cant_return;
                     p->ctxt.shareable_constant_value = $k_module.shareable_constant_value;
                     p->ctxt.in_rescue = $k_module.in_rescue;
-                    $$ = new_module(p, $cpath, $bodystmt, &@$, &@k_module, &@k_end);
                 /*% ripper: module!($:cpath, $:bodystmt) %*/
                 }
             | defn_head[head]
@@ -4092,8 +4092,8 @@ lambda		: tLAMBDA[lpar]
                     {
                         p->lex.lpar_beg = $lpar;
                         CMDARG_POP();
-                        dyna_pop(p, $dyna);
                         $$ = new_lambda(p, $args, $body, &@$, &@lpar);
+                        dyna_pop(p, $dyna);
                     /*% ripper: lambda!($:args, $:body) %*/
                     }
                 ;
@@ -4245,8 +4245,8 @@ brace_body	: {$$ = dyna_push(p);}[dyna]<vars>
                   max_numparam numparam it_id allow_exits
                   opt_block_param_def[args] compstmt(stmts)
                     {
-                        dyna_pop(p, $dyna);
                         $$ = new_iter(p, P3_BRACE_BLOCK, $args, $compstmt, &@$);
+                        dyna_pop(p, $dyna);
                     /*% ripper: brace_block!($:args, $:compstmt) %*/
                     }
                 ;
@@ -4258,9 +4258,9 @@ do_body 	:   {
                   max_numparam numparam it_id allow_exits
                   opt_block_param_def[args] bodystmt
                     {
+                        $$ = new_iter(p, P3_DO_BLOCK, $args, $bodystmt, &@$);
                         CMDARG_POP();
                         dyna_pop(p, $dyna);
-                        $$ = new_iter(p, P3_DO_BLOCK, $args, $bodystmt, &@$);
                     /*% ripper: do_block!($:args, $:bodystmt) %*/
                     }
                 ;
@@ -4409,8 +4409,8 @@ p_as		: p_expr tASSOC p_variable
 
 p_alt		: p_alt[left] '|'[alt] p_alt_begin[ctxt] p_expr_basic[right]
                     {
-                        p->ctxt.in_alt_pattern = $ctxt.in_alt_pattern;
                         if (pattern_has_capture(p, $left)) yyerror1(&@alt, "alternative pattern after variable capture");
+                        p->ctxt.in_alt_pattern = $ctxt.in_alt_pattern;
                         $$ = new_alt_pattern(p, $left, $right, &@2, &@$);
                     /*% ripper: binary!($:left, ID2VAL(idOr), $:right) %*/
                     }
@@ -4789,8 +4789,8 @@ exc_var		: tASSOC lhs
 opt_ensure	: k_ensure stmts terms?
                     {
                         p->ctxt.in_rescue = $1.in_rescue;
-                        void_expr(p, void_stmts(p, $2));
                         $$ = new_ensure(p, $2, &@$, &@1);
+                        void_expr(p, void_stmts(p, $2));
                     /*% ripper: ensure!($:2) %*/
                     }
                 | none
@@ -5159,10 +5159,9 @@ f_arglist	: f_paren_args
                     {
                         p->ctxt.in_kwarg = $1.in_kwarg;
                         p->ctxt.in_argdef = 0;
-
+                        $$ = $2;
                         SET_LEX_STATE(EXPR_BEG);
                         p->command_start = TRUE;
-                        $$ = $2;
                     /*% ripper: $:2 %*/
                     }
                 ;
