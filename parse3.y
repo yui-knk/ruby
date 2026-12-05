@@ -4004,7 +4004,7 @@ opt_block_param	: /* none */
 
 opt_bv_decl	: '\n'?
                     {
-                        $$ = p3_to_sequence(P3_FALSE);
+                        $$ = 0;
                     /*% ripper: Qfalse %*/
                     }
                 | '\n'? ';' bv_decls '\n'?
