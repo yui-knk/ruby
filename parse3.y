@@ -273,9 +273,8 @@ static pm_node_t *new_string_literal(struct parser_params *p, enum p3_string_lit
 static pm_node_t *new_symbol(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *name_location);
 static pm_node_t *new_embexpr(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_dvar(struct parser_params *p, pm_node_t *variable, const YYLTYPE *location, const YYLTYPE *operator);
-static p3_value_t p3_empty_word_list(struct parser_params *p, const YYLTYPE *location);
 enum p3_words_add_kind { P3_QSYMBOLS_ADD, P3_QWORDS_ADD, P3_SYMBOLS_ADD, P3_WORDS_ADD };
-static p3_value_t p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, p3_value_t words, p3_value_t word_value, const YYLTYPE *location);
+static struct p3_sequence *p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, struct p3_sequence *words, pm_node_t *word, const YYLTYPE *location);
 enum p3_if_kind { P3_ELSIF, P3_IF, P3_IF_MOD, P3_IFOP };
 enum p3_unless_kind { P3_UNLESS, P3_UNLESS_MOD };
 static pm_node_t *new_else(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword);
@@ -4831,12 +4830,12 @@ words		: words(tWORDS_BEG, word_list)
 
 word_list	: /* none */
                     {
-                        $$ = p3_to_sequence(p3_empty_word_list(p, &@$));
+                        $$ = new_list(p, &@$);
                     /*% ripper: words_new! %*/
                     }
                 | word_list word ' '+
                     {
-                        $$ = p3_to_sequence(p3_word_list_append(p, P3_WORDS_ADD, p3_from_sequence($1), p3_from_node($2), &@$));
+                        $$ = p3_word_list_append(p, P3_WORDS_ADD, $1, $2, &@$);
                     /*% ripper: words_add!($:1, $:2) %*/
                     }
                 ;
@@ -4859,12 +4858,12 @@ symbols 	: words(tSYMBOLS_BEG, symbol_list)
 
 symbol_list	: /* none */
                     {
-                        $$ = p3_to_sequence(p3_empty_word_list(p, &@$));
+                        $$ = new_list(p, &@$);
                     /*% ripper: symbols_new! %*/
                     }
                 | symbol_list word ' '+
                     {
-                        $$ = p3_to_sequence(p3_word_list_append(p, P3_SYMBOLS_ADD, p3_from_sequence($1), p3_from_node($2), &@$));
+                        $$ = p3_word_list_append(p, P3_SYMBOLS_ADD, $1, $2, &@$);
                     /*% ripper: symbols_add!($:1, $:2) %*/
                     }
                 ;
@@ -4877,24 +4876,24 @@ qsymbols	: words(tQSYMBOLS_BEG, qsym_list)
 
 qword_list	: /* none */
                     {
-                        $$ = p3_to_sequence(p3_empty_word_list(p, &@$));
+                        $$ = new_list(p, &@$);
                     /*% ripper: qwords_new! %*/
                     }
                 | qword_list tSTRING_CONTENT ' '+
                     {
-                        $$ = p3_to_sequence(p3_word_list_append(p, P3_QWORDS_ADD, p3_from_sequence($1), p3_from_node($2), &@$));
+                        $$ = p3_word_list_append(p, P3_QWORDS_ADD, $1, $2, &@$);
                     /*% ripper: qwords_add!($:1, $:2) %*/
                     }
                 ;
 
 qsym_list	: /* none */
                     {
-                        $$ = p3_to_sequence(p3_empty_word_list(p, &@$));
+                        $$ = new_list(p, &@$);
                     /*% ripper: qsymbols_new! %*/
                     }
                 | qsym_list tSTRING_CONTENT ' '+
                     {
-                        $$ = p3_to_sequence(p3_word_list_append(p, P3_QSYMBOLS_ADD, p3_from_sequence($1), p3_from_node($2), &@$));
+                        $$ = p3_word_list_append(p, P3_QSYMBOLS_ADD, $1, $2, &@$);
                     /*% ripper: qsymbols_add!($:1, $:2) %*/
                     }
                 ;
@@ -14790,18 +14789,9 @@ new_dvar(struct parser_params *p, pm_node_t *variable, const YYLTYPE *location, 
     return (pm_node_t *)n;
 }
 
-static p3_value_t
-p3_empty_word_list(struct parser_params *p, const YYLTYPE *location)
+static struct p3_sequence *
+p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, struct p3_sequence *words, pm_node_t *word, const YYLTYPE *location)
 {
-    p3_value_t list = p3_values(p, 0);
-    list.sequence->nodes_only = true;
-    return list;
-}
-
-static p3_value_t
-p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, p3_value_t words, p3_value_t word_value, const YYLTYPE *location)
-{
-    pm_node_t *word = p3_as_node(p, word_value);
     if (word && word->type == PM_INTERPOLATED_STRING_NODE) {
         pm_interpolated_string_node_t *parts = (pm_interpolated_string_node_t *)word;
         if (parts->parts.size == 1 && parts->parts.nodes[0]->type == PM_STRING_NODE)
@@ -14825,8 +14815,7 @@ p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, p3_val
         else if (word->type == PM_INTERPOLATED_STRING_NODE)
             word->type = PM_INTERPOLATED_SYMBOL_NODE;
     }
-    p3_sequence_push(p, words, P3_WRAP(word));
-    return words;
+    return list_append(p, words, p3_from_node(word), location);
 }
 
 static pm_node_t *
