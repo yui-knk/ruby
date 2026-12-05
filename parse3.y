@@ -2303,9 +2303,8 @@ allow_exits	: {
 
 k_END		: keyword_END lex_ctxt
                     {
-                        $<ctxt>$ = $<ctxt>2;
-                        p->ctxt.in_rescue = before_rescue;
                         $$ = $2;
+                        p->ctxt.in_rescue = before_rescue;
                     /*% ripper: $:2 %*/
                     };
 
@@ -2360,7 +2359,7 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                     }
                 | stmt[body] modifier_rescue[mod] after_rescue[ctxt] stmt[resbody]
                     {
-                        p->ctxt.in_rescue = $<ctxt>ctxt.in_rescue;
+                        p->ctxt.in_rescue = $ctxt.in_rescue;
                         $$ = new_rescue_mod(p, $body, $resbody, &@$, &@mod);
                     /*% ripper: rescue_mod!($:body, $:resbody) %*/
                     }
@@ -2379,7 +2378,7 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                 | mlhs[lhs] '=' lex_ctxt[lex_ctxt] mrhs_arg[mrhs_arg] modifier_rescue[modifier_rescue]
                   after_rescue[after_rescue] stmt[resbody]
                     {
-                        p->ctxt.in_rescue = $<ctxt>after_rescue.in_rescue;
+                        p->ctxt.in_rescue = $after_rescue.in_rescue;
                         pm_node_t *body = new_rescue_mod(p, p3_as_node(p, $mrhs_arg), $resbody, &@$, &@modifier_rescue);
                         $$ = node_assign(p, $lhs, p3_from_node(body), $lex_ctxt.shareable_constant_value, &@$, &@2);
                     /*% ripper: massign!($:lhs, rescue_mod!($:mrhs_arg, $:resbody)) %*/
@@ -2404,7 +2403,7 @@ command_asgn	: asgn(command_rhs)
 endless_command : command
                 | endless_command modifier_rescue after_rescue arg
                     {
-                        p->ctxt.in_rescue = $<ctxt>3.in_rescue;
+                        p->ctxt.in_rescue = $3.in_rescue;
                         $$ = new_rescue_mod(p, $1, $4, &@$, &@2);
                     /*% ripper: rescue_mod!($:1, $:4) %*/
                     }
@@ -2418,7 +2417,7 @@ endless_command : command
 command_rhs	: command_call_value   %prec tOP_ASGN
                 | command_call_value modifier_rescue after_rescue stmt
                     {
-                        p->ctxt.in_rescue = $<ctxt>3.in_rescue;
+                        p->ctxt.in_rescue = $3.in_rescue;
                         $$ = new_rescue_mod(p, $1, $4, &@$, &@2);
                     /*% ripper: rescue_mod!($:1, $:4) %*/
                     }
@@ -2454,9 +2453,9 @@ expr		: command_call
                   p_top_expr_body[body]
                     {
                         pop_pvtbl(p, $p_pvtbl);
-                        p->ctxt.in_kwarg = $<ctxt>ctxt.in_kwarg;
-                        p->ctxt.in_alt_pattern = $<ctxt>ctxt.in_alt_pattern;
-                        p->ctxt.capture_in_pattern = $<ctxt>ctxt.capture_in_pattern;
+                        p->ctxt.in_kwarg = $ctxt.in_kwarg;
+                        p->ctxt.in_alt_pattern = $ctxt.in_alt_pattern;
+                        p->ctxt.capture_in_pattern = $ctxt.capture_in_pattern;
                         $$ = new_match(p, $arg, $body, true, &@$, &@assoc);
                     /*% ripper: case!($:arg, in!($:body, Qnil, Qnil)) %*/
                     }
@@ -2468,9 +2467,9 @@ expr		: command_call
                   p_top_expr_body[body]
                     {
                         pop_pvtbl(p, $p_pvtbl);
-                        p->ctxt.in_kwarg = $<ctxt>ctxt.in_kwarg;
-                        p->ctxt.in_alt_pattern = $<ctxt>ctxt.in_alt_pattern;
-                        p->ctxt.capture_in_pattern = $<ctxt>ctxt.capture_in_pattern;
+                        p->ctxt.in_kwarg = $ctxt.in_kwarg;
+                        p->ctxt.in_alt_pattern = $ctxt.in_alt_pattern;
+                        p->ctxt.capture_in_pattern = $ctxt.capture_in_pattern;
                         $$ = new_match(p, $arg, $body, false, &@$, &@keyword_in);
                     /*% ripper: case!($:arg, in!($:body, Qnil, Qnil)) %*/
                     }
@@ -3043,8 +3042,8 @@ arg		: asgn(arg_rhs)
                     }
                 | keyword_defined '\n'? begin_defined arg
                     {
-                        p->ctxt.in_defined = $<ctxt>3.in_defined;
-                        p->ctxt.has_trailing_semicolon = $<ctxt>3.has_trailing_semicolon;
+                        p->ctxt.in_defined = $3.in_defined;
+                        p->ctxt.has_trailing_semicolon = $3.has_trailing_semicolon;
                         $$ = new_defined(p, $4, &@$, &@1, NULL, NULL);
                     /*% ripper: defined!($:4) %*/
                     }
@@ -3064,7 +3063,7 @@ ternary		: arg '?' arg '\n'? ':' arg
 endless_arg	: arg %prec modifier_rescue
                 | endless_arg modifier_rescue after_rescue arg
                     {
-                        p->ctxt.in_rescue = $<ctxt>3.in_rescue;
+                        p->ctxt.in_rescue = $3.in_rescue;
                         $$ = new_rescue_mod(p, $1, $4, &@$, &@2);
                     /*% ripper: rescue_mod!($:1, $:4) %*/
                     }
@@ -3096,21 +3095,21 @@ rel_expr	: arg relop arg   %prec '>'
 
 lex_ctxt	: none
                     {
-                        $<ctxt>$ = p->ctxt;
+                        $$ = p->ctxt;
                     }
                 ;
 
 begin_defined	: lex_ctxt
                     {
                         p->ctxt.in_defined = 1;
-                        $<ctxt>$ = $<ctxt>1;
+                        $$ = $1;
                     }
                 ;
 
 after_rescue	: lex_ctxt
                     {
                         p->ctxt.in_rescue = after_rescue;
-                        $<ctxt>$ = $<ctxt>1;
+                        $$ = $1;
                     }
                 ;
 
@@ -3141,7 +3140,7 @@ arg_rhs 	: arg   %prec tOP_ASGN
                     }
                 | arg modifier_rescue after_rescue arg
                     {
-                        p->ctxt.in_rescue = $<ctxt>3.in_rescue;
+                        p->ctxt.in_rescue = $3.in_rescue;
                         value_expr(p, $1);
                         $$ = new_rescue_mod(p, $1, $4, &@$, &@2);
                     /*% ripper: rescue_mod!($:1, $:4) %*/
@@ -3460,8 +3459,8 @@ primary		: inline_primary
                 }
             | keyword_defined[kw] '\n'? '(' begin_defined[ctxt] expr[arg] rparen
                 {
-                    p->ctxt.in_defined = $<ctxt>ctxt.in_defined;
-                    p->ctxt.has_trailing_semicolon = $<ctxt>ctxt.has_trailing_semicolon;
+                    p->ctxt.in_defined = $ctxt.in_defined;
+                    p->ctxt.has_trailing_semicolon = $ctxt.has_trailing_semicolon;
                     $$ = new_defined(p, $arg, &@$, &@kw, &@3, &@rparen);
                 /*% ripper: defined!($:arg) %*/
                 }
@@ -3569,10 +3568,10 @@ primary		: inline_primary
               k_end
                 {
                     local_pop(p);
-                    p->ctxt.in_class = $<ctxt>k_class.in_class;
-                    p->ctxt.cant_return = $<ctxt>k_class.cant_return;
-                    p->ctxt.shareable_constant_value = $<ctxt>k_class.shareable_constant_value;
-                    p->ctxt.in_rescue = $<ctxt>k_class.in_rescue;
+                    p->ctxt.in_class = $k_class.in_class;
+                    p->ctxt.cant_return = $k_class.cant_return;
+                    p->ctxt.shareable_constant_value = $k_class.shareable_constant_value;
+                    p->ctxt.in_rescue = $k_class.in_rescue;
                     $$ = new_class(p, $cpath, $superclass, $bodystmt, &@$, &@k_class, &$<token_loc>superclass, &@k_end);
                 /*% ripper: class!($:cpath, $:superclass, $:bodystmt) %*/
                 }
@@ -3586,11 +3585,11 @@ primary		: inline_primary
               k_end
                 {
                     local_pop(p);
-                    p->ctxt.in_def = $<ctxt>k_class.in_def;
-                    p->ctxt.in_class = $<ctxt>k_class.in_class;
-                    p->ctxt.cant_return = $<ctxt>k_class.cant_return;
-                    p->ctxt.shareable_constant_value = $<ctxt>k_class.shareable_constant_value;
-                    p->ctxt.in_rescue = $<ctxt>k_class.in_rescue;
+                    p->ctxt.in_def = $k_class.in_def;
+                    p->ctxt.in_class = $k_class.in_class;
+                    p->ctxt.cant_return = $k_class.cant_return;
+                    p->ctxt.shareable_constant_value = $k_class.shareable_constant_value;
+                    p->ctxt.in_rescue = $k_class.in_rescue;
                     $$ = new_sclass(p, $expr_value, $bodystmt, &@$, &@k_class, &@tLSHFT, &@k_end);
                 /*% ripper: sclass!($:expr_value, $:bodystmt) %*/
                 }
@@ -3602,10 +3601,10 @@ primary		: inline_primary
               k_end
                 {
                     local_pop(p);
-                    p->ctxt.in_class = $<ctxt>k_module.in_class;
-                    p->ctxt.cant_return = $<ctxt>k_module.cant_return;
-                    p->ctxt.shareable_constant_value = $<ctxt>k_module.shareable_constant_value;
-                    p->ctxt.in_rescue = $<ctxt>k_module.in_rescue;
+                    p->ctxt.in_class = $k_module.in_class;
+                    p->ctxt.cant_return = $k_module.cant_return;
+                    p->ctxt.shareable_constant_value = $k_module.shareable_constant_value;
+                    p->ctxt.in_rescue = $k_module.in_rescue;
                     $$ = new_module(p, $cpath, $bodystmt, &@$, &@k_module, &@k_end);
                 /*% ripper: module!($:cpath, $:bodystmt) %*/
                 }
@@ -3723,7 +3722,7 @@ k_for		: keyword_for[kw] allow_exits
 k_class		: keyword_class
                     {
                         token_info_push(p, "class", &@$);
-                        $<ctxt>$ = p->ctxt;
+                        $$ = p->ctxt;
                         p->ctxt.in_rescue = before_rescue;
                         push_end_expect_token_locations(p, &@1.beg_pos);
                     }
@@ -3732,7 +3731,7 @@ k_class		: keyword_class
 k_module	: keyword_module
                     {
                         token_info_push(p, "module", &@$);
-                        $<ctxt>$ = p->ctxt;
+                        $$ = p->ctxt;
                         p->ctxt.in_rescue = before_rescue;
                         push_end_expect_token_locations(p, &@1.beg_pos);
                     }
@@ -3741,7 +3740,7 @@ k_module	: keyword_module
 k_def		: keyword_def
                     {
                         token_info_push(p, "def", &@$);
-                        $<ctxt>$ = p->ctxt;
+                        $$ = p->ctxt;
                         p->ctxt.in_argdef = 1;
                     }
                 ;
@@ -3763,7 +3762,7 @@ k_do_block	: keyword_do_block
 k_rescue	: keyword_rescue
                     {
                         token_info_warn(p, "rescue", p->token_info, 1, &@$);
-                        $<ctxt>$ = p->ctxt;
+                        $$ = p->ctxt;
                         p->ctxt.in_rescue = after_rescue;
                     }
                 ;
@@ -3771,7 +3770,7 @@ k_rescue	: keyword_rescue
 k_ensure	: keyword_ensure
                     {
                         token_info_warn(p, "ensure", p->token_info, 1, &@$);
-                        $<ctxt>$ = p->ctxt;
+                        $$ = p->ctxt;
                     }
                 ;
 
@@ -3850,9 +3849,7 @@ then		: term { $<token_loc>$ = NULL_LOC; }
                 ;
 
 do		: term { $<token_loc>$ = NULL_LOC; }
-                | keyword_do_cond {
-                        $<token_loc>$ = @1;
-                    }
+                | keyword_do_cond { $<token_loc>$ = @1; }
                 ;
 
 if_tail		: opt_else
@@ -4059,7 +4056,7 @@ it_id		:   {
 lambda		: tLAMBDA[lpar]
                     {
                         token_info_push(p, "->", &@lpar);
-                        $<vars>$ = dyna_push(p);
+                        $$ = dyna_push(p);
                     }[dyna]<vars>
                   max_numparam numparam it_id allow_exits
                   f_larglist[args]
@@ -4068,9 +4065,9 @@ lambda		: tLAMBDA[lpar]
                     }
                   lambda_body[body]
                     {
-                        p->lex.lpar_beg = $<num>lpar;
+                        p->lex.lpar_beg = $lpar;
                         CMDARG_POP();
-                        dyna_pop(p, $<vars>dyna);
+                        dyna_pop(p, $dyna);
                         $$ = new_lambda(p, $args, $body, &@$, &@lpar);
                     /*% ripper: lambda!($:args, $:body) %*/
                     }
@@ -4219,27 +4216,25 @@ brace_block	: '{' brace_body '}'
                     }
                 ;
 
-brace_body	: {
-                        $<vars>$ = dyna_push(p);
-                    }[dyna]<vars>
+brace_body	: {$$ = dyna_push(p);}[dyna]<vars>
                   max_numparam numparam it_id allow_exits
                   opt_block_param_def[args] compstmt(stmts)
                     {
-                        dyna_pop(p, $<vars>dyna);
+                        dyna_pop(p, $dyna);
                         $$ = new_iter(p, P3_BRACE_BLOCK, $args, $compstmt, &@$);
                     /*% ripper: brace_block!($:args, $:compstmt) %*/
                     }
                 ;
 
 do_body 	:   {
-                        $<vars>$ = dyna_push(p);
+                        $$ = dyna_push(p);
                         CMDARG_PUSH(0);
                     }[dyna]<vars>
                   max_numparam numparam it_id allow_exits
                   opt_block_param_def[args] bodystmt
                     {
                         CMDARG_POP();
-                        dyna_pop(p, $<vars>dyna);
+                        dyna_pop(p, $dyna);
                         $$ = new_iter(p, P3_DO_BLOCK, $args, $bodystmt, &@$);
                     /*% ripper: do_block!($:args, $:bodystmt) %*/
                     }
@@ -4296,7 +4291,7 @@ p_pktbl 	: {
                     };
 
 p_in_kwarg	:   {
-                        $<ctxt>$ = p->ctxt;
+                        $$ = p->ctxt;
                         SET_LEX_STATE(EXPR_BEG|EXPR_LABEL);
                         p->command_start = FALSE;
                         p->ctxt.in_kwarg = 1;
@@ -4310,9 +4305,9 @@ p_case_body	: keyword_in
                   p_top_expr[expr] then
                     {
                         pop_pvtbl(p, $p_pvtbl);
-                        p->ctxt.in_kwarg = $<ctxt>ctxt.in_kwarg;
-                        p->ctxt.in_alt_pattern = $<ctxt>ctxt.in_alt_pattern;
-                        p->ctxt.capture_in_pattern = $<ctxt>ctxt.capture_in_pattern;
+                        p->ctxt.in_kwarg = $ctxt.in_kwarg;
+                        p->ctxt.in_alt_pattern = $ctxt.in_alt_pattern;
+                        p->ctxt.capture_in_pattern = $ctxt.capture_in_pattern;
                     }
                   compstmt(stmts)
                   p_cases[cases]
@@ -4389,7 +4384,7 @@ p_as		: p_expr tASSOC p_variable
 
 p_alt		: p_alt[left] '|'[alt] p_alt_begin[ctxt] p_expr_basic[right]
                     {
-                        p->ctxt.in_alt_pattern = $<ctxt>ctxt.in_alt_pattern;
+                        p->ctxt.in_alt_pattern = $ctxt.in_alt_pattern;
                         if (pattern_has_capture(p, $left)) yyerror1(&@alt, "alternative pattern after variable capture");
                         $$ = new_alt_pattern(p, $left, $right, &@2, &@$);
                     /*% ripper: binary!($:left, ID2VAL(idOr), $:right) %*/
@@ -4398,7 +4393,7 @@ p_alt		: p_alt[left] '|'[alt] p_alt_begin[ctxt] p_expr_basic[right]
                 ;
 
 p_alt_begin	:   {
-                        $<ctxt>$ = p->ctxt;
+                        $$ = p->ctxt;
                         p->ctxt.in_alt_pattern = 1;
                     }
                 ;
@@ -4482,7 +4477,7 @@ p_expr_basic	: p_value
                     }
                   p_kwargs rbrace
                     {
-                        p->ctxt.in_kwarg = $<ctxt>ctxt.in_kwarg;
+                        p->ctxt.in_kwarg = $ctxt.in_kwarg;
                         $$ = new_hshptn(p, NULL, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_kwargs), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_kwargs), 1)), &@$, &@tLBRACE, &@rbrace);
                     /*% ripper: hshptn!(Qnil, *$:p_kwargs[0..1]) %*/
                     }
@@ -4768,7 +4763,7 @@ exc_var		: tASSOC lhs
 
 opt_ensure	: k_ensure stmts terms?
                     {
-                        p->ctxt.in_rescue = $<ctxt>1.in_rescue;
+                        p->ctxt.in_rescue = $1.in_rescue;
                         void_expr(p, void_stmts(p, $2));
                         $$ = new_ensure(p, $2, &@$, &@1);
                     /*% ripper: ensure!($:2) %*/
@@ -4947,13 +4942,13 @@ string_content	: tSTRING_CONTENT[content]
                     }
                 | tSTRING_DVAR[state]
                     {
-                        $<strterm>$ = p->lex.strterm;
+                        $$ = p->lex.strterm;
                         p->lex.strterm = 0;
                         SET_LEX_STATE(EXPR_BEG);
                     }[strterm]<strterm>
                   string_dvar[dvar]
                     {
-                        p->lex.strterm = $<strterm>strterm;
+                        p->lex.strterm = $strterm;
                         $$ = new_dvar(p, $dvar, &@$, &@state);
                     /*% ripper: string_dvar!($:dvar) %*/
                     }
@@ -4961,31 +4956,31 @@ string_content	: tSTRING_CONTENT[content]
                     {
                         CMDARG_PUSH(0);
                         COND_PUSH(0);
-                        $<strterm>$ = p->lex.strterm;
+                        $$ = p->lex.strterm;
                         p->lex.strterm = 0;
                         SET_LEX_STATE(EXPR_BEG);
                     }[term]<strterm>
                     {
-                        $<num>$ = p->lex.brace_nest;
+                        $$ = p->lex.brace_nest;
                         p->lex.brace_nest = 0;
                     }[brace]<num>
                     {
-                        $<num>$ = p->lex.lpar_beg;
+                        $$ = p->lex.lpar_beg;
                         p->lex.lpar_beg = -1;
                     }[lpar]<num>
                     {
-                        $<num>$ = p->heredoc_indent;
+                        $$ = p->heredoc_indent;
                         p->heredoc_indent = 0;
                     }[indent]<num>
                   compstmt(stmts) string_dend
                     {
                         COND_POP();
                         CMDARG_POP();
-                        p->lex.strterm = $<strterm>term;
-                        SET_LEX_STATE($<state>state);
-                        p->lex.brace_nest = $<num>brace;
-                        p->lex.lpar_beg = $<num>lpar;
-                        p->heredoc_indent = $<num>indent;
+                        p->lex.strterm = $term;
+                        SET_LEX_STATE($state);
+                        p->lex.brace_nest = $brace;
+                        p->lex.lpar_beg = $lpar;
+                        p->heredoc_indent = $indent;
                         p->heredoc_line_indent = -1;
                         $$ = new_embexpr(p, $compstmt, &@$, &@state, &@string_dend);
                     /*% ripper: string_embexpr!($:compstmt) %*/
@@ -5130,14 +5125,14 @@ f_paren_args	: '(' f_args rparen
 
 f_arglist	: f_paren_args
                 |   {
-                        $<ctxt>$ = p->ctxt;
+                        $$ = p->ctxt;
                         p->ctxt.in_kwarg = 1;
                         p->ctxt.in_argdef = 1;
                         SET_LEX_STATE(p->lex.state|EXPR_LABEL);
                     }<ctxt>
                   f_args term
                     {
-                        p->ctxt.in_kwarg = $<ctxt>1.in_kwarg;
+                        p->ctxt.in_kwarg = $1.in_kwarg;
                         p->ctxt.in_argdef = 0;
 
                         SET_LEX_STATE(EXPR_BEG);
@@ -5559,9 +5554,7 @@ term		: ';'
                 ;
 
 terms		: term
-                | terms ';' {
-                        $<num>$ = 1;
-                    }
+                | terms ';' {$<num>$ = 1;}
                 ;
 
 none		: /* none */
