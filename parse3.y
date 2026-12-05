@@ -188,6 +188,7 @@ struct parse3_data {
     struct p3_delimiter *delimiters;
     uint32_t string_segment_start;
     bool string_lexing, string_squiggly, recover_error;
+    bool debug;
     struct parser_params *ruby_parser;
     struct lex_pointer_string input;
 };
@@ -1643,6 +1644,9 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %printer {
     parse3_printf(p, "%"PRIsVALUE, rb_id2str($$));
 } <id>
+%printer {
+    /* allow_exits does not initialize its semantic value yet. */
+} allow_exits
 
 %destructor {
     if (CASE_LABELS_ENABLED_P($$)) st_free_table($$);
@@ -15608,6 +15612,7 @@ parse3_parse_body(VALUE owner)
     struct parser_params *p = q->ruby_parser = ruby_xcalloc(1, sizeof(struct parser_params));
     parser_initialize(p);
     p->prism = q;
+    p->debug = q->debug;
     q->input.str = q->source;
     p->lex.gets = p3_gets;
     p->lex.input = &q->input;
@@ -15680,6 +15685,7 @@ rb_parse3_parse(pm_parse_result_t *result, pm_node_t **node)
     q->arena = result->arena;
     q->parser = result->parser;
     q->options = result->options;
+    q->debug = result->parse3_debug;
     int state;
     VALUE previous_error = rb_errinfo(), error = Qnil;
     rb_protect(parse3_parse_body, owner, &state);

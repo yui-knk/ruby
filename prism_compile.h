@@ -186,6 +186,9 @@ typedef struct {
 
     /** Parse with parse3.y before using the Prism compiler. */
     bool parse3;
+
+    /** Enable parser debugging when parsing with parse3.y. */
+    bool parse3_debug;
 } pm_parse_result_t;
 
 void pm_parse_result_init(pm_parse_result_t *result);

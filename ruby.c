@@ -2235,6 +2235,7 @@ prism_script(ruby_cmdline_options_t *opt, pm_parse_result_t *result)
 {
     pm_parse_result_init(result);
     result->parse3 = rb_ruby_parse3_p();
+    result->parse3_debug = (opt->dump & DUMP_BIT(yydebug)) != 0;
     pm_options_t *options = result->options;
     pm_options_main_script_set(options, true);
 
