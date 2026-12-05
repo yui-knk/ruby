@@ -3522,21 +3522,27 @@ primary		: inline_primary
                 }
             | k_case[k_case] expr_value[expr] terms?
                 {
-
+                    $$ = p->case_labels;
+                    p->case_labels = CHECK_LITERAL_WHEN;
                 }[labels]<labels>
               case_body[body]
               k_end[k_end]
                 {
+                    if (CASE_LABELS_ENABLED_P(p->case_labels)) st_free_table(p->case_labels);
+                    p->case_labels = $labels;
                     $$ = new_case(p, $expr, $body, &@$, &@k_case, &@k_end);
                 /*% ripper: case!($:expr, $:body) %*/
                 }
             | k_case[k_case] terms?
                 {
-
+                    $$ = p->case_labels;
+                    p->case_labels = 0;
                 }[labels]<labels>
               case_body[body]
               k_end[k_end]
                 {
+                    if (CASE_LABELS_ENABLED_P(p->case_labels)) st_free_table(p->case_labels);
+                    p->case_labels = $labels;
                     $$ = new_case(p, NULL, $body, &@$, &@k_case, &@k_end);
                 /*% ripper: case!(Qnil, $:body) %*/
                 }
