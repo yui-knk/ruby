@@ -4399,7 +4399,6 @@ p_alt_begin	:   {
 
 p_lparen	: '(' p_pktbl
                     {
-                        $<tbl>$ = $<tbl>2;
                         $$ = $2;
                         @$ = @1;
                     /*% ripper: $:2 %*/
@@ -4408,7 +4407,6 @@ p_lparen	: '(' p_pktbl
 
 p_lbracket	: '[' p_pktbl
                     {
-                        $<tbl>$ = $<tbl>2;
                         $$ = $2;
                         @$ = @1;
                     /*% ripper: $:2 %*/
