@@ -965,12 +965,40 @@ anddot_multiple_assignment_check(struct parser_params* p, const YYLTYPE *loc, ID
 }
 
 static void
+set_begin_end(pm_begin_node_t *begin, pm_location_t end)
+{
+    begin->end_keyword_loc = end;
+    if (begin->ensure_clause) {
+        begin->ensure_clause->end_keyword_loc = end;
+        begin->ensure_clause->base.location = p3_join(begin->ensure_clause->ensure_keyword_loc, end);
+    }
+    if (begin->else_clause) {
+        pm_location_t else_end = begin->ensure_clause ? begin->ensure_clause->ensure_keyword_loc : end;
+        begin->else_clause->end_keyword_loc = else_end;
+        begin->else_clause->base.location = p3_join(begin->else_clause->else_keyword_loc, else_end);
+    }
+}
+
+static void
+set_body_end(pm_node_t *body, pm_location_t scope, pm_location_t end)
+{
+    if (!body || body->type != PM_BEGIN_NODE)
+        return;
+    pm_begin_node_t *begin = (pm_begin_node_t *)body;
+    if (begin->begin_keyword_loc.length)
+        return;
+    begin->base.location = scope;
+    set_begin_end(begin, end);
+}
+
+static void
 set_embraced_location(struct parser_params *p, pm_block_node_t *node, const rb_code_location_t *beg, const rb_code_location_t *end)
 {
     struct parse3_data *q = p->prism;
     node->opening_loc = p3_loc(q, beg);
     node->closing_loc = p3_loc(q, end);
     node->base.location = p3_join(node->opening_loc, node->closing_loc);
+    set_body_end(node->body, node->base.location, node->closing_loc);
 }
 
 
@@ -3589,6 +3617,7 @@ primary		: inline_primary
               opt_else[tail]
               k_end[k_end]
                 {
+                    p3_conditional_end($tail, p3_loc(p->prism, &@k_end));
                     $$ = new_unless(p, P3_UNLESS, $cond, $body, $tail, &@$, &@kw, &@then, &@k_end);
                 /*% ripper: unless!($:cond, $:body, $:tail) %*/
                 }
@@ -14209,6 +14238,7 @@ new_lambda_body(struct parser_params *p, pm_node_t *body, const YYLTYPE *opening
         n->body = NULL;
     n->opening_loc = opening;
     n->closing_loc = closing;
+    set_body_end(n->body, n->base.location, closing);
     return n;
 }
 
@@ -14228,17 +14258,6 @@ p3_delimiters(struct parse3_data *q, p3_value_t value, pm_location_t *opening, p
             }
         }
     }
-}
-
-static void
-p3_body_end(pm_node_t *body, pm_location_t scope, pm_location_t end)
-{
-    if (!body || body->type != PM_BEGIN_NODE)
-        return;
-    pm_begin_node_t *begin = (pm_begin_node_t *)body;
-    if (!begin->begin_keyword_loc.length)
-        begin->base.location = scope;
-    begin->end_keyword_loc = end;
 }
 
 static pm_node_t *
@@ -14369,51 +14388,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         }
         break;
       }
-      case PM_DEF_NODE: {
-        pm_def_node_t *n = (pm_def_node_t *)node;
-        p3_body_end(n->body, node->location, n->end_keyword_loc);
-        break;
-      }
-      case PM_CLASS_NODE: {
-        pm_class_node_t *n = (pm_class_node_t *)node;
-        p3_body_end(n->body, node->location, n->end_keyword_loc);
-        break;
-      }
-      case PM_MODULE_NODE: {
-        pm_module_node_t *n = (pm_module_node_t *)node;
-        p3_body_end(n->body, node->location, n->end_keyword_loc);
-        break;
-      }
-      case PM_SINGLETON_CLASS_NODE: {
-        pm_singleton_class_node_t *n = (pm_singleton_class_node_t *)node;
-        p3_body_end(n->body, node->location, n->end_keyword_loc);
-        break;
-      }
-      case PM_BLOCK_NODE: {
-        pm_block_node_t *n = (pm_block_node_t *)node;
-        p3_body_end(n->body, node->location, n->closing_loc);
-        break;
-      }
-      case PM_LAMBDA_NODE: {
-        pm_lambda_node_t *n = (pm_lambda_node_t *)node;
-        p3_body_end(n->body, p3_join(n->opening_loc, n->closing_loc), n->closing_loc);
-        break;
-      }
-      case PM_BEGIN_NODE: {
-        pm_begin_node_t *n = (pm_begin_node_t *)node;
-        if (n->ensure_clause) {
-            n->ensure_clause->end_keyword_loc = n->end_keyword_loc;
-            n->ensure_clause->base.location =
-                p3_join(n->ensure_clause->ensure_keyword_loc, n->end_keyword_loc);
-        }
-        if (n->else_clause) {
-            n->else_clause->end_keyword_loc =
-                n->ensure_clause ? n->ensure_clause->ensure_keyword_loc : n->end_keyword_loc;
-            n->else_clause->base.location =
-                p3_join(n->else_clause->else_keyword_loc, n->else_clause->end_keyword_loc);
-        }
-        break;
-      }
       case PM_ARGUMENTS_NODE: {
         pm_arguments_node_t *n = (pm_arguments_node_t *)node;
         if (n->arguments.size)
@@ -14452,17 +14426,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         for (uint32_t i = 0; i < body->size; i++)
             if (body->nodes[i]->type == PM_PRE_EXECUTION_NODE)
                 node->flags |= PM_STATEMENTS_FLAGS_CONTAINS_PRE_EXECUTION;
-        break;
-      }
-      case PM_UNLESS_NODE: {
-        pm_unless_node_t *n = (pm_unless_node_t *)node;
-        p3_conditional_end((pm_node_t *)n->else_clause, n->end_keyword_loc);
-        break;
-      }
-      case PM_CASE_NODE:
-      case PM_CASE_MATCH_NODE: {
-        pm_case_node_t *n = (pm_case_node_t *)node;
-        p3_conditional_end((pm_node_t *)n->else_clause, n->end_keyword_loc);
         break;
       }
       case PM_INTERPOLATED_STRING_NODE:
@@ -15544,6 +15507,7 @@ new_defn(struct parser_params *p, struct def_head *head, pm_parameters_node_t *p
     node->body = body && body->type == PM_BEGIN_NODE ? body : (pm_node_t *)p3_statements(q, p3_from_node(body));
     node->def_keyword_loc = p3_loc(q, &head->keyword_loc);
     node->end_keyword_loc = endless ? (pm_location_t){0} : p3_loc(q, ending);
+    set_body_end(node->body, loc, node->end_keyword_loc);
     p3_delimiters(q, p3_from_node(&parameters->base), &node->lparen_loc, &node->rparen_loc);
     if (endless) {
         node->equal_loc = p3_loc(q, ending);
@@ -15569,6 +15533,7 @@ new_class(struct parser_params *p, pm_node_t *name, pm_node_t *superclass, pm_no
     n->class_keyword_loc = p3_loc(q, keyword);
     n->inheritance_operator_loc = p3_loc(q, operator);
     n->end_keyword_loc = p3_loc(q, end_keyword);
+    set_body_end(n->body, loc, n->end_keyword_loc);
     return (pm_node_t *)n;
 }
 
@@ -15588,6 +15553,7 @@ new_module(struct parser_params *p, pm_node_t *name, pm_node_t *body, const YYLT
         n->body = (pm_node_t *)p3_statements(q, p3_from_node(body));
     n->module_keyword_loc = p3_loc(q, keyword);
     n->end_keyword_loc = p3_loc(q, end_keyword);
+    set_body_end(n->body, loc, n->end_keyword_loc);
     return (pm_node_t *)n;
 }
 
@@ -15605,6 +15571,7 @@ new_sclass(struct parser_params *p, pm_node_t *receiver, pm_node_t *body, const 
     n->class_keyword_loc = p3_loc(q, keyword);
     n->operator_loc = p3_loc(q, operator);
     n->end_keyword_loc = p3_loc(q, end_keyword);
+    set_body_end(n->body, loc, n->end_keyword_loc);
     return (pm_node_t *)n;
 }
 
@@ -15747,7 +15714,7 @@ new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *locatio
         }
         n->base.location = loc;
         n->begin_keyword_loc = p3_loc(q, keyword);
-        n->end_keyword_loc = p3_loc(q, closing);
+        set_begin_end(n, p3_loc(q, closing));
         return (pm_node_t *)n;
     }
 }
@@ -15842,6 +15809,7 @@ new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *cond
     n->else_clause = otherwise;
     n->case_keyword_loc = p3_loc(q, keyword);
     n->end_keyword_loc = p3_loc(q, end_keyword);
+    p3_conditional_end((pm_node_t *)otherwise, n->end_keyword_loc);
     if (pattern)
         n->base.type = PM_CASE_MATCH_NODE;
     return (pm_node_t *)n;
