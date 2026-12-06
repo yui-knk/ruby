@@ -4080,7 +4080,8 @@ k_end		: keyword_end
 
 k_return	: keyword_return
                     {
-
+                        if (p->ctxt.cant_return && !dyna_in_block(p))
+                            exit_error(p, &@1, "Invalid return in class/module body");
                     }
                 ;
 
@@ -14327,7 +14328,7 @@ value_expr(struct parser_params *p, pm_node_t *node)
 }
 
 struct p3_exits {
-    bool return_allowed, retry_allowed, in_method;
+    bool retry_allowed;
     struct parser_params *parser;
 };
 static pm_visit_result_t
@@ -14340,19 +14341,10 @@ p3_check_exits(const pm_node_t *node, void *opaque)
         break;
       case PM_CLASS_NODE:
       case PM_MODULE_NODE:
-        state = (struct p3_exits){false, false, false, state.parser};
-        break;
       case PM_SINGLETON_CLASS_NODE:
-        state = (struct p3_exits){state.in_method, false, state.in_method, state.parser};
-        break;
       case PM_DEF_NODE:
-        state = (struct p3_exits){true, false, true, state.parser};
-        break;
       case PM_LAMBDA_NODE:
-        state = (struct p3_exits){true, false, state.in_method, state.parser};
-        break;
-      case PM_BLOCK_NODE:
-        state.return_allowed = true;
+        state.retry_allowed = false;
         break;
       case PM_RESCUE_MODIFIER_NODE: {
         const pm_rescue_modifier_node_t *rescue = (const pm_rescue_modifier_node_t *)node;
@@ -14363,10 +14355,6 @@ p3_check_exits(const pm_node_t *node, void *opaque)
       }
       case PM_RESCUE_NODE:
         state.retry_allowed = true;
-        break;
-      case PM_RETURN_NODE:
-        if (!state.return_allowed)
-            parse3_error_at(state.parser, node->location, "Invalid return in class/module body");
         break;
       case PM_RETRY_NODE:
         if (!state.retry_allowed)
@@ -16243,7 +16231,7 @@ parse3_parse_body(VALUE owner)
         pm_program_node_t *program = (pm_program_node_t *)root;
         program->statements = pm_parser_wrap_statements(q->parser, program->statements);
     }
-    struct p3_exits exits = {true, options->scopes_count > 0, false, p};
+    struct p3_exits exits = {options->scopes_count > 0, p};
     pm_visit_node(root, p3_check_exits, &exits);
     if (p->error_p || !NIL_P(q->errors)) rb_exc_raise(parse3_syntax_error(q));
     return Qnil;
