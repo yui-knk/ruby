@@ -14337,7 +14337,11 @@ value_expr(struct parser_params *p, pm_node_t *node)
 {
     pm_node_t *void_node = value_expr_check(node);
     if (void_node) {
+#ifdef RIPPER
+        yyerror1(&void_node->location, "void value expression");
+#else
         compile_error(p, "void value expression");
+#endif
         return FALSE;
     }
     return TRUE;
