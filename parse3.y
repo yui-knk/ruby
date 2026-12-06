@@ -2099,8 +2099,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %rule mlhs_items(item) <list>
                 : item
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = list_append(p, list, p3_semantic($1), &@$);
+                        $$ = list_append(p, new_list(p, &@$), p3_semantic($1), &@$);
                     /*% ripper: mlhs_add!(mlhs_new!, $:1) %*/
                     }
                 | mlhs_items(item) ',' item
@@ -2118,38 +2117,32 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                     }
                 | primary_value '['[lbracket] opt_call_args rbracket tOP_ASGN lex_ctxt rhs
                     {
-                        pm_node_t *target = new_aref(p, P3_AREF_FIELD, $primary_value, $opt_call_args, &@$, &@2, &@4);
-                        $$ = new_op_assign(p, target, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
+                        $$ = new_op_assign(p, new_aref(p, P3_AREF_FIELD, $primary_value, $opt_call_args, &@$, &@2, &@4), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(aref_field!($:primary_value, $:opt_call_args), $:tOP_ASGN, $:rhs) %*/
                     }
                 | primary_value call_op tIDENTIFIER tOP_ASGN lex_ctxt rhs
                     {
-                        pm_node_t *target = new_field(p, $primary_value, $call_op, $tIDENTIFIER, &@$, &@call_op, &@tIDENTIFIER);
-                        $$ = new_op_assign(p, target, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
+                        $$ = new_op_assign(p, new_field(p, $primary_value, $call_op, $tIDENTIFIER, &@$, &@call_op, &@tIDENTIFIER), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(field!($:primary_value, $:call_op, $:tIDENTIFIER), $:tOP_ASGN, $:rhs) %*/
                     }
                 | primary_value call_op tCONSTANT tOP_ASGN lex_ctxt rhs
                     {
-                        pm_node_t *target = new_field(p, $primary_value, $call_op, $tCONSTANT, &@$, &@call_op, &@tCONSTANT);
-                        $$ = new_op_assign(p, target, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
+                        $$ = new_op_assign(p, new_field(p, $primary_value, $call_op, $tCONSTANT, &@$, &@call_op, &@tCONSTANT), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(field!($:primary_value, $:call_op, $:tCONSTANT), $:tOP_ASGN, $:rhs) %*/
                     }
                 | primary_value tCOLON2 tIDENTIFIER tOP_ASGN lex_ctxt rhs
                     {
-                        pm_node_t *target = new_field(p, $primary_value, $tCOLON2, $tIDENTIFIER, &@$, &@tCOLON2, &@tIDENTIFIER);
-                        $$ = new_op_assign(p, target, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
+                        $$ = new_op_assign(p, new_field(p, $primary_value, $tCOLON2, $tIDENTIFIER, &@$, &@tCOLON2, &@tIDENTIFIER), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(field!($:primary_value, $:tCOLON2, $:tIDENTIFIER), $:tOP_ASGN, $:rhs) %*/
                     }
                 | primary_value tCOLON2 tCONSTANT tOP_ASGN lex_ctxt rhs
                     {
-                        pm_node_t *constant = new_const_ref(p, P3_CONST_PATH_FIELD, $primary_value, $tCONSTANT, &@$, &@2, &@tCONSTANT);
-                        $$ = new_op_assign(p, constant, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
+                        $$ = new_op_assign(p, new_const_ref(p, P3_CONST_PATH_FIELD, $primary_value, $tCONSTANT, &@$, &@2, &@tCONSTANT), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(const_path_field!($:primary_value, $:tCONSTANT), $:tOP_ASGN, $:rhs) %*/
                     }
                 | tCOLON3 tCONSTANT tOP_ASGN lex_ctxt rhs
                     {
-                        pm_node_t *constant = new_const_ref(p, P3_TOP_CONST_FIELD, NULL, $tCONSTANT, &@$, &@1, &@tCONSTANT);
-                        $$ = new_op_assign(p, constant, $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
+                        $$ = new_op_assign(p, new_const_ref(p, P3_TOP_CONST_FIELD, NULL, $tCONSTANT, &@$, &@1, &@tCONSTANT), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(top_const_field!($:tCONSTANT), $:tOP_ASGN, $:rhs) %*/
                     }
                 | backref tOP_ASGN lex_ctxt rhs
@@ -2426,8 +2419,7 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                   after_rescue[after_rescue] stmt[resbody]
                     {
                         p->ctxt.in_rescue = $after_rescue.in_rescue;
-                        pm_node_t *body = new_rescue_mod(p, p3_as_node(p, $mrhs_arg), $resbody, &@$, &@modifier_rescue);
-                        $$ = node_assign(p, $lhs, p3_from_node(body), $lex_ctxt.shareable_constant_value, &@$, &@2);
+                        $$ = node_assign(p, $lhs, p3_from_node(new_rescue_mod(p, p3_as_node(p, $mrhs_arg), $resbody, &@$, &@modifier_rescue)), $lex_ctxt.shareable_constant_value, &@$, &@2);
                     /*% ripper: massign!($:lhs, rescue_mod!($:mrhs_arg, $:resbody)) %*/
                     }
                 | mlhs[lhs] '=' lex_ctxt[ctxt] mrhs_arg[rhs]
@@ -2580,8 +2572,7 @@ command_call_value	: value_expr(command_call)
 block_command	: block_call
                 | block_call call_op2 operation2 command_args
                     {
-                        pm_node_t *call2 = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3);
-                        $$ = method_add_arg(p, call2, $4, &@$);
+                        $$ = method_add_arg(p, new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3), $4, &@$);
                     /*% ripper: method_add_arg!(call!($:1, $:2, $:3), $:4) %*/
                     }
                 ;
@@ -2710,8 +2701,7 @@ mlhs_basic	: mlhs_head
                     }
                 | mlhs_head tSTAR mlhs_node ',' mlhs_items(mlhs_item)
                     {
-                        struct p3_sequence *arguments = args_add_star(p, p3_from_sequence($1), $3, &@$, &@tSTAR);
-                        $$ = mlhs_add_post(p, arguments, $5, &@$);
+                        $$ = mlhs_add_post(p, args_add_star(p, p3_from_sequence($1), $3, &@$, &@tSTAR), $5, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!($:1, $:3), $:5) %*/
                     }
                 | mlhs_head tSTAR
@@ -2721,34 +2711,27 @@ mlhs_basic	: mlhs_head
                     }
                 | mlhs_head tSTAR ',' mlhs_items(mlhs_item)
                     {
-                        struct p3_sequence *arguments = args_add_star(p, p3_from_sequence($1), NULL, &@$, &@tSTAR);
-                        $$ = mlhs_add_post(p, arguments, $4, &@$);
+                        $$ = mlhs_add_post(p, args_add_star(p, p3_from_sequence($1), NULL, &@$, &@tSTAR), $4, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!($:1, Qnil), $:4) %*/
                     }
                 | tSTAR mlhs_node
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = args_add_star(p, p3_from_sequence(list), $2, &@$, &@tSTAR);
+                        $$ = args_add_star(p, p3_from_sequence(new_list(p, &@$)), $2, &@$, &@tSTAR);
                     /*% ripper: mlhs_add_star!(mlhs_new!, $:2) %*/
                     }
                 | tSTAR mlhs_node ',' mlhs_items(mlhs_item)
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        struct p3_sequence *arguments = args_add_star(p, p3_from_sequence(list), $2, &@$, &@tSTAR);
-                        $$ = mlhs_add_post(p, arguments, $4, &@$);
+                        $$ = mlhs_add_post(p, args_add_star(p, p3_from_sequence(new_list(p, &@$)), $2, &@$, &@tSTAR), $4, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!(mlhs_new!, $:2), $:4) %*/
                     }
                 | tSTAR
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = args_add_star(p, p3_from_sequence(list), NULL, &@$, &@tSTAR);
+                        $$ = args_add_star(p, p3_from_sequence(new_list(p, &@$)), NULL, &@$, &@tSTAR);
                     /*% ripper: mlhs_add_star!(mlhs_new!, Qnil) %*/
                     }
                 | tSTAR ',' mlhs_items(mlhs_item)
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        struct p3_sequence *arguments = args_add_star(p, p3_from_sequence(list), NULL, &@$, &@tSTAR);
-                        $$ = mlhs_add_post(p, arguments, $3, &@$);
+                        $$ = mlhs_add_post(p, args_add_star(p, p3_from_sequence(new_list(p, &@$)), NULL, &@$, &@tSTAR), $3, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!(mlhs_new!, Qnil), $:3) %*/
                     }
                 ;
@@ -2763,8 +2746,7 @@ mlhs_item	: mlhs_node
 
 mlhs_head	: mlhs_item ','
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = list_append(p, list, p3_from_node($1), &@$);
+                        $$ = list_append(p, new_list(p, &@$), p3_from_node($1), &@$);
                     $$->trailing_comma = p3_loc(p->prism, &@2);
                     /*% ripper: mlhs_add!(mlhs_new!, $:1) %*/
                     }
@@ -2997,8 +2979,7 @@ arg		: asgn(arg_rhs)
                     }
                 | tUMINUS_NUM simple_numeric tPOW arg
                     {
-                        pm_node_t *value = call_bin_op(p, $2, (idPow), $4, &@3, &@$);
-                        $$ = call_uni_op(p, idUMinus, value, &@$, &@1, NULL, NULL);
+                        $$ = call_uni_op(p, idUMinus, call_bin_op(p, $2, idPow, $4, &@3, &@$), &@$, &@1, NULL, NULL);
                     /*% ripper: unary!(ID2VAL(idUMinus), binary!($:2, ID2VAL(idPow), $:4)) %*/
                     }
                 | tUPLUS arg
@@ -3167,15 +3148,13 @@ aref_args	: none
                 | args trailer
                 | args ',' assocs trailer
                     {
-                        pm_node_t *hash = new_hash(p, P3_BARE_ASSOC_HASH, $3, &@$, NULL, NULL);
-                        $$ = list_append(p, $1, p3_from_node(hash), &@$);
+                        $$ = list_append(p, $1, p3_from_node(new_hash(p, P3_BARE_ASSOC_HASH, $3, &@$, NULL, NULL)), &@$);
                     /*% ripper: args_add!($:1, bare_assoc_hash!($:3)) %*/
                     }
                 | assocs trailer
                     {
                         pm_node_t *hash = new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL);
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = list_append(p, list, p3_from_node(hash), &@$);
+                        $$ = list_append(p, new_list(p, &@$), p3_from_node(hash), &@$);
                     /*% ripper: args_add!(args_new!, bare_assoc_hash!($:1)) %*/
                     }
                 ;
@@ -3203,8 +3182,7 @@ paren_args	: '(' opt_call_args rparen
                     {
                         check_forwarding_args(p);
 
-                        struct p3_sequence *list = list_append(p, $2, p3_from_node($4), &@$);
-                        $$ = arg_paren(p, p3_from_sequence(list), &@$, &@1, &@rparen);
+                        $$ = arg_paren(p, p3_from_sequence(list_append(p, $2, p3_from_node($4), &@$)), &@$, &@1, &@rparen);
                         /*% ripper: arg_paren!(args_add!($:2, $:4)) %*/
                     }
                 | '(' args_forward rparen
@@ -3228,29 +3206,25 @@ opt_call_args	: none
                 | args ','
                 | args ',' assocs ','
                     {
-                        pm_node_t *hash = new_hash(p, P3_BARE_ASSOC_HASH, $3, &@$, NULL, NULL);
-                        $$ = list_append(p, $1, p3_from_node(hash), &@$);
+                        $$ = list_append(p, $1, p3_from_node(new_hash(p, P3_BARE_ASSOC_HASH, $3, &@$, NULL, NULL)), &@$);
                     /*% ripper: args_add!($:1, bare_assoc_hash!($:3)) %*/
                     }
                 | assocs ','
                     {
                         pm_node_t *hash = new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL);
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = list_append(p, list, p3_from_node(hash), &@$);
+                        $$ = list_append(p, new_list(p, &@$), p3_from_node(hash), &@$);
                     /*% ripper: args_add!(args_new!, bare_assoc_hash!($:1)) %*/
                     }
                 ;
 
 call_args	: value_expr(command)
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = list_append(p, list, p3_from_node($1), &@$);
+                        $$ = list_append(p, new_list(p, &@$), p3_from_node($1), &@$);
                     /*% ripper: args_add!(args_new!, $:1) %*/
                     }
                 | def_endless_method(endless_command)
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = list_append(p, list, p3_from_node($1), &@$);
+                        $$ = list_append(p, new_list(p, &@$), p3_from_node($1), &@$);
                     /*% ripper: args_add!(args_new!, $:1) %*/
                     }
                 | args opt_block_arg
@@ -3261,22 +3235,19 @@ call_args	: value_expr(command)
                 | assocs opt_block_arg
                     {
                         pm_node_t *hash = new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL);
-                        struct p3_sequence *list = new_list(p, &@$);
-                        struct p3_sequence *list2 = list_append(p, list, p3_from_node(hash), &@$);
-                        $$ = args_add_block(p, list2, $2, &@$);
+                        $$ = list_append(p, new_list(p, &@$), p3_from_node(hash), &@$);
+                        $$ = args_add_block(p, $$, $2, &@$);
                     /*% ripper: args_add_block!(args_add!(args_new!, bare_assoc_hash!($:1)), $:2) %*/
                     }
                 | args ',' assocs opt_block_arg
                     {
-                        pm_node_t *hash = new_hash(p, P3_BARE_ASSOC_HASH, $3, &@$, NULL, NULL);
-                        struct p3_sequence *list = list_append(p, $1, p3_from_node(hash), &@$);
-                        $$ = args_add_block(p, list, $4, &@$);
+                        $$ = list_append(p, $1, p3_from_node(new_hash(p, P3_BARE_ASSOC_HASH, $3, &@$, NULL, NULL)), &@$);
+                        $$ = args_add_block(p, $$, $4, &@$);
                     /*% ripper: args_add_block!(args_add!($:1, bare_assoc_hash!($:3)), $:4) %*/
                     }
                 | block_arg
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = args_add_block(p, list, $1, &@$);
+                        $$ = args_add_block(p, new_list(p, &@$), $1, &@$);
                     /*% ripper: args_add_block!(args_new!, $:1) %*/
                     }
                 ;
@@ -3347,14 +3318,12 @@ opt_block_arg	: ',' block_arg
 /* value */
 args		: arg_value
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = list_append(p, list, p3_from_node($arg_value), &@$);
+                        $$ = list_append(p, new_list(p, &@$), p3_from_node($arg_value), &@$);
                     /*% ripper: args_add!(args_new!, $:arg_value) %*/
                     }
                 | arg_splat
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = list_append(p, list, p3_from_node($arg_splat), &@$);
+                        $$ = list_append(p, new_list(p, &@$), p3_from_node($arg_splat), &@$);
                     /*% ripper: args_add_star!(args_new!, $:arg_splat) %*/
                     }
                 | args[non_last_args] ',' arg_value
@@ -3399,20 +3368,17 @@ mrhs_arg	: mrhs
 /* value */
 mrhs		: args ',' arg_value
                     {
-                        struct p3_sequence *arguments = new_mrhs(p, $args, &@$);
-                        $$ = list_append(p, arguments, p3_from_node($arg_value), &@$);
+                        $$ = list_append(p, new_mrhs(p, $args, &@$), p3_from_node($arg_value), &@$);
                     /*% ripper: mrhs_add!(mrhs_new_from_args!($:args), $:arg_value) %*/
                     }
                 | args ',' tSTAR arg_value
                     {
-                        struct p3_sequence *arguments = new_mrhs(p, $args, &@$);
-                        $$ = args_add_star(p, p3_from_sequence(arguments), $arg_value, &@$, &@tSTAR);
+                        $$ = args_add_star(p, p3_from_sequence(new_mrhs(p, $args, &@$)), $arg_value, &@$, &@tSTAR);
                     /*% ripper: mrhs_add_star!(mrhs_new_from_args!($:args), $:arg_value) %*/
                     }
                 | tSTAR arg_value
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = args_add_star(p, p3_from_sequence(list), $arg_value, &@$, &@tSTAR);
+                        $$ = args_add_star(p, p3_from_sequence(new_list(p, &@$)), $arg_value, &@$, &@tSTAR);
                     /*% ripper: mrhs_add_star!(mrhs_new!, $:arg_value) %*/
                     }
                 ;
@@ -3434,8 +3400,7 @@ primary		: inline_primary
             | tFID[fid]
                 {
                     pm_node_t *call = new_fcall(p, $fid, &@fid);
-                    struct p3_sequence *arguments = new_list(p, &@$);
-                    $$ = method_add_arg(p, call, arguments, &@$);
+                    $$ = method_add_arg(p, call, new_list(p, &@$), &@$);
                 /*% ripper: method_add_arg!(fcall!($:fid), args_new!) %*/
                 }
             | k_begin[kw]
@@ -3486,15 +3451,12 @@ primary		: inline_primary
                 }
             | k_yield[kw] '('[lpar] call_args[args] rparen[rpar]
                 {
-                    struct p3_sequence *parenthesized_arguments = arg_paren(p, p3_from_sequence($args), &@$, &@lpar, &@rpar);
-                    $$ = new_yield(p, parenthesized_arguments, &@$, &@kw);
+                    $$ = new_yield(p, arg_paren(p, p3_from_sequence($args), &@$, &@lpar, &@rpar), &@$, &@kw);
                 /*% ripper: yield!(paren!($:args)) %*/
                 }
             | k_yield[kw] '('[lpar] rparen[rpar]
                 {
-                    struct p3_sequence *arguments = new_list(p, &@$);
-                    struct p3_sequence *parenthesized_arguments = arg_paren(p, p3_from_sequence(arguments), &@$, &@lpar, &@rpar);
-                    $$ = new_yield(p, parenthesized_arguments, &@$, &@kw);
+                    $$ = new_yield(p, arg_paren(p, p3_from_sequence(new_list(p, &@$)), &@$, &@lpar, &@rpar), &@$, &@kw);
                 /*% ripper: yield!(paren!(args_new!)) %*/
                 }
             | k_yield[kw]
@@ -3522,9 +3484,7 @@ primary		: inline_primary
             | fcall[call] brace_block[block]
                 {
                     pm_node_t *call = new_fcall(p, $call, &@call);
-                    struct p3_sequence *arguments = new_list(p, &@$);
-                    pm_node_t *call_with_arguments = method_add_arg(p, call, arguments, &@$);
-                    $$ = method_add_block(p, call_with_arguments, $block, &@$);
+                    $$ = method_add_block(p, method_add_arg(p, call, new_list(p, &@$), &@$), $block, &@$);
                 /*% ripper: method_add_block!(method_add_arg!(fcall!($:call), args_new!), $:block) %*/
                 }
             | method_call
@@ -3688,14 +3648,12 @@ primary		: inline_primary
                 }
             | keyword_break[kw]
                 {
-                    struct p3_sequence *arguments = new_list(p, &@$);
-                    $$ = new_break(p, arguments, &@$, &@kw);
+                    $$ = new_break(p, new_list(p, &@$), &@$, &@kw);
                 /*% ripper: break!(args_new!) %*/
                 }
             | keyword_next[kw]
                 {
-                    struct p3_sequence *arguments = new_list(p, &@$);
-                    $$ = new_next(p, arguments, &@$, &@kw);
+                    $$ = new_next(p, new_list(p, &@$), &@$, &@kw);
                 /*% ripper: next!(args_new!) %*/
                 }
             | keyword_redo[kw]
@@ -3961,21 +3919,17 @@ f_margs		: mlhs_items(f_marg)
                     }
                 | mlhs_items(f_marg) ',' f_rest_marg ',' mlhs_items(f_marg)
                     {
-                        struct p3_sequence *arguments = list_append(p, $1, p3_from_node($3), &@$);
-                        $$ = mlhs_add_post(p, arguments, $5, &@$);
+                        $$ = mlhs_add_post(p, list_append(p, $1, p3_from_node($3), &@$), $5, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!($:1, $:3), $:5) %*/
                     }
                 | f_rest_marg
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = list_append(p, list, p3_from_node($1), &@$);
+                        $$ = list_append(p, new_list(p, &@$), p3_from_node($1), &@$);
                     /*% ripper: mlhs_add_star!(mlhs_new!, $:1) %*/
                     }
                 | f_rest_marg ',' mlhs_items(f_marg)
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        struct p3_sequence *arguments = list_append(p, list, p3_from_node($1), &@$);
-                        $$ = mlhs_add_post(p, arguments, $3, &@$);
+                        $$ = mlhs_add_post(p, list_append(p, new_list(p, &@$), p3_from_node($1), &@$), $3, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!(mlhs_new!, $:1), $:3) %*/
                     }
                 ;
@@ -4172,8 +4126,7 @@ block_call	: command do_block
                     }
                 | block_call call_op2 operation2 opt_paren_args
                     {
-                        $$ = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3);
-                        $$ = method_add_arg(p, $$, $4, &@$);
+                        $$ = method_add_arg(p, new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3), $4, &@$);
                     /*% ripper: call!($:1, $:2, $:3) %*/
                         if ($4) {
                         /*% ripper: method_add_arg!($:$, $:4) %*/
@@ -4196,22 +4149,19 @@ block_call	: command do_block
                     }
                 | block_call call_op2 paren_args
                     {
-                        pm_node_t *call2 = new_call(p, $1, $2, 0, NULL, &@$, &@2, NULL);
-                        $$ = method_add_arg(p, call2, $3, &@$);
+                        $$ = method_add_arg(p, new_call(p, $1, $2, 0, NULL, &@$, &@2, NULL), $3, &@$);
                     /*% ripper: method_add_arg!(call!($:1, $:2, ID2VAL(idCall)), $:3) %*/
                     }
                 ;
 
 method_call	: fcall paren_args
                     {
-                        pm_node_t *call = new_fcall(p, $1, &@1);
-                        $$ = method_add_arg(p, call, $2, &@$);
+                        $$ = method_add_arg(p, new_fcall(p, $1, &@1), $2, &@$);
                     /*% ripper: method_add_arg!(fcall!($:1), $:2) %*/
                     }
                 | primary_value call_op operation2 opt_paren_args
                     {
-                        $$ = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3);
-                        $$ = method_add_arg(p, $$, $4, &@$);
+                        $$ = method_add_arg(p, new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3), $4, &@$);
                     /*% ripper: call!($:1, $:2, $:3) %*/
                         if ($4) {
                         /*% ripper: method_add_arg!($:$, $:4) %*/
@@ -4219,8 +4169,7 @@ method_call	: fcall paren_args
                     }
                 | primary_value tCOLON2 operation2 paren_args
                     {
-                        pm_node_t *call2 = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3);
-                        $$ = method_add_arg(p, call2, $4, &@$);
+                        $$ = method_add_arg(p, new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3), $4, &@$);
                     /*% ripper: method_add_arg!(call!($:1, $:2, $:3), $:4) %*/
                     }
                 | primary_value tCOLON2 operation3
@@ -4230,8 +4179,7 @@ method_call	: fcall paren_args
                     }
                 | primary_value call_op2 paren_args
                     {
-                        pm_node_t *call2 = new_call(p, $1, $2, 0, NULL, &@$, &@2, NULL);
-                        $$ = method_add_arg(p, call2, $3, &@$);
+                        $$ = method_add_arg(p, new_call(p, $1, $2, 0, NULL, &@$, &@2, NULL), $3, &@$);
                     /*% ripper: method_add_arg!(call!($:1, $:2, ID2VAL(idCall)), $:3) %*/
                     }
                 | keyword_super paren_args
@@ -4291,14 +4239,12 @@ do_body 	:   {
 
 case_args	: arg_value
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = list_append(p, list, p3_from_node($arg_value), &@$);
+                        $$ = list_append(p, new_list(p, &@$), p3_from_node($arg_value), &@$);
                     /*% ripper: args_add!(args_new!, $:arg_value) %*/
                     }
                 | tSTAR arg_value
                     {
-                        struct p3_sequence *list = new_list(p, &@$);
-                        $$ = args_add_star(p, p3_from_sequence(list), $arg_value, &@$, &@tSTAR);
+                        $$ = args_add_star(p, p3_from_sequence(new_list(p, &@$)), $arg_value, &@$, &@tSTAR);
                     /*% ripper: args_add_star!(args_new!, $:arg_value) %*/
                     }
                 | case_args[non_last_args] ',' arg_value
@@ -4870,9 +4816,7 @@ string		: tCHAR
 
 string1		: tSTRING_BEG string_contents tSTRING_END
                     {
-                        $$ = $2;
-                        $$ = heredoc_dedent(p, $$, p->heredoc_indent, &@$);
-                        $$ = new_string_literal(p, P3_STRING_LITERAL, $$, P3_NONE, &@$);
+                        $$ = new_string_literal(p, P3_STRING_LITERAL, heredoc_dedent(p, $2, p->heredoc_indent, &@$), P3_NONE, &@$);
                     /*% ripper: $:2 %*/
                         if (p->heredoc_indent > 0) {
                         /*% ripper: heredoc_dedent!($:$, INT2NUM(%{p->heredoc_indent})) %*/
@@ -4884,9 +4828,7 @@ string1		: tSTRING_BEG string_contents tSTRING_END
 
 xstring		: tXSTRING_BEG xstring_contents tSTRING_END
                     {
-                        $$ = $2;
-                        $$ = heredoc_dedent(p, $$, p->heredoc_indent, &@$);
-                        $$ = new_string_literal(p, P3_XSTRING_LITERAL, $$, P3_NONE, &@$);
+                        $$ = new_string_literal(p, P3_XSTRING_LITERAL, heredoc_dedent(p, $2, p->heredoc_indent, &@$), P3_NONE, &@$);
                     /*% ripper: $:2 %*/
                         if (p->heredoc_indent > 0) {
                         /*% ripper: heredoc_dedent!($:$, INT2NUM(%{p->heredoc_indent})) %*/
@@ -4920,8 +4862,7 @@ word_list	: /* none */
 
 word		: string_content
                     {
-                        pm_node_t *value = new_string_content(p, &@$);
-                        $$ = string_append(p, value, $1, &@$);
+                        $$ = string_append(p, new_string_content(p, &@$), $1, &@$);
                     /*% ripper[brace]: word_add!(word_new!, $:1) %*/
                     }
                 | word string_content
@@ -5426,7 +5367,6 @@ f_label 	: tLABEL
                         }
                         arg_var(p, $1);
                         p->ctxt.in_argdef = 0;
-                        $$ = $1;
                         /*% ripper: $:1 %*/
                     }
                 ;
@@ -5563,8 +5503,7 @@ assoc		: arg_value tASSOC arg_value
                     }
                 | tSTRING_BEG string_contents tLABEL_END arg_value
                     {
-                        pm_node_t *value = new_string_literal(p, P3_DYNA_SYMBOL, $2, P3_NONE, &@$);
-                        $$ = new_assoc(p, p3_from_node(value), $4, NULL, &@$);
+                        $$ = new_assoc(p, p3_from_node(new_string_literal(p, P3_DYNA_SYMBOL, $2, P3_NONE, &@$)), $4, NULL, &@$);
                     /*% ripper: assoc_new!(dyna_symbol!($:2), $:4) %*/
                     }
                 | tDSTAR arg_value
