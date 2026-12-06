@@ -984,6 +984,7 @@ static void void_expr(struct parser_params *p, pm_node_t *node);
 static pm_node_t *void_stmts(struct parser_params *p, pm_node_t *node);
 static void block_dup_check(struct parser_params *p, pm_node_t *call, pm_block_node_t *block);
 
+static pm_node_t *newline_node(pm_node_t *node);
 static pm_node_t *block_append(struct parser_params *p, pm_node_t *statements, pm_node_t *statement, const YYLTYPE *location, bool preceding_semicolon);
 static struct p3_sequence *list_append(struct parser_params *p, struct p3_sequence *list, p3_value_t item, const YYLTYPE *location);
 static pm_node_t *literal_concat(struct parser_params *p, pm_node_t *left, pm_node_t *right, const YYLTYPE *location);
@@ -2243,12 +2244,12 @@ top_stmts	: none
                     }
                 | top_stmt
                     {
-                        $$ = block_append(p, p3_new_statements(p, &@$), $1, &@$, false);
+                        $$ = block_append(p, p3_new_statements(p, &@$), newline_node($1), &@$, false);
                     /*% ripper: stmts_add!(stmts_new!, $:1) %*/
                     }
                 | top_stmts terms top_stmt
                     {
-                        $$ = block_append(p, $1, $3, &@$, $<num>2);
+                        $$ = block_append(p, $1, newline_node($3), &@$, $<num>2);
                     /*% ripper: stmts_add!($:1, $:3) %*/
                     }
                 ;
@@ -2313,12 +2314,12 @@ stmts		: none
                     }
                 | stmt_or_begin
                     {
-                        $$ = block_append(p, p3_new_statements(p, &@$), $1, &@$, false);
+                        $$ = block_append(p, p3_new_statements(p, &@$), newline_node($1), &@$, false);
                     /*% ripper: stmts_add!(stmts_new!, $:1) %*/
                     }
                 | stmts terms stmt_or_begin
                     {
-                        $$ = block_append(p, $1, $3, &@$, $<num>2);
+                        $$ = block_append(p, $1, newline_node($3), &@$, $<num>2);
                     /*% ripper: stmts_add!($:1, $:3) %*/
                     }
                 ;
@@ -9612,6 +9613,15 @@ yylex(YYSTYPE *lval, YYLTYPE *yylloc, struct parser_params *p)
 #define LVAR_USED ((ID)1 << (sizeof(ID) * CHAR_BIT - 1))
 
 static pm_node_t *
+newline_node(pm_node_t *node)
+{
+    if (node) {
+        node->flags |= PM_NODE_FLAG_NEWLINE;
+    }
+    return node;
+}
+
+static pm_node_t *
 block_append(struct parser_params *p, pm_node_t *statements, pm_node_t *statement, const YYLTYPE *location,
              bool preceding_semicolon)
 {
@@ -9626,7 +9636,6 @@ block_append(struct parser_params *p, pm_node_t *statements, pm_node_t *statemen
         }
         if (!n->body.size && preceding_semicolon)
             n->base.flags |= PM_STATEMENTS_FLAGS_LEADING_SEMICOLON;
-        child->flags |= PM_NODE_FLAG_NEWLINE;
         struct parse3_statements *building = (struct parse3_statements *)n;
         pm_scratch_node_list_append(q->arena, &building->body, child);
         n->body = (pm_node_list_t){building->body.size, building->body.nodes};
