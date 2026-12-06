@@ -2276,9 +2276,13 @@ program		:  {
                     }
                   compstmt(top_stmts)
                     {
-                        local_pop(p);
+                        if ($2 && (!p->prism->options || !p->prism->options->scopes_count)) {
+                            /* last expression should not be void */
+                            void_expr(p, $2);
+                        }
                         p->prism->result = p3_new_program(p, $2, &@$);
                     /*% ripper[final]: program!($:2) %*/
+                        local_pop(p);
                     }
                 ;
 
@@ -14424,10 +14428,6 @@ p3_new_program(struct parser_params *p, pm_node_t *statements_value, const YYLTY
 {
     struct parse3_data *q = p->prism;
     pm_statements_node_t *stmts = (pm_statements_node_t *)statements_value;
-    if (stmts && stmts->body.size) {
-        if (!q->options || !q->options->scopes_count)
-            void_expr(p, stmts->body.nodes[stmts->body.size - 1]);
-    }
     pm_program_node_t *n = NEW_PM_NODE(program, PROGRAM, statements_value ? statements_value->location : (pm_location_t){0});
     n->statements = stmts;
     return (pm_node_t *)n;
