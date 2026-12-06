@@ -244,7 +244,7 @@ static struct p3_sequence *new_list_with_item(struct parser_params *p, pm_node_t
 static pm_node_t *new_block_pass(struct parser_params *p, pm_node_t *expression, const YYLTYPE *operator, const YYLTYPE *location);
 static struct p3_sequence *args_add_block(struct parser_params *p, struct p3_sequence *arguments, pm_node_t *block, const YYLTYPE *location);
 static struct p3_sequence *arg_paren(struct parser_params *p, p3_value_t arguments, const YYLTYPE *location, const YYLTYPE *opening_loc, const YYLTYPE *closing_loc);
-static pm_node_t *new_fcall(struct parser_params *p, ID name_value, const YYLTYPE *location);
+static pm_call_node_t *new_fcall(struct parser_params *p, ID name_value, const YYLTYPE *location);
 static pm_node_t *method_add_arg(struct parser_params *p, pm_node_t *call, struct p3_sequence *arguments_value, const YYLTYPE *location);
 static int parse3_node_line(struct parser_params *p, const pm_node_t *node);
 static pm_node_t *new_capture_pattern(struct parser_params *p, pm_node_t *value, pm_node_t *target, const YYLTYPE *op_loc, const YYLTYPE *loc);
@@ -1710,7 +1710,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %define parse.error verbose
 %printer {
     p3_print_semantic(p, p3_from_node((pm_node_t *)$$));
-} <node> <node_block> <node_lambda> <node_args>
+} <node> <node_fcall> <node_block> <node_lambda> <node_args>
 %printer {
     p3_print_semantic(p, p3_semantic($$));
 } <list> <value>
@@ -1760,6 +1760,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 
 %union {
     pm_node_t *node;
+    pm_call_node_t *node_fcall;
     pm_block_node_t *node_block;
     pm_lambda_node_t *node_lambda;
     pm_parameters_node_t *node_args;
@@ -1857,7 +1858,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> bodystmt stmts stmt_or_begin stmt expr arg ternary primary
 %type <node> command command_call command_call_value method_call
 %type <node> expr_value expr_value_do arg_value primary_value rel_expr
-%type <id> fcall
+%type <node_fcall> fcall
 %type <node> if_tail opt_else opt_rescue exc_var opt_ensure
 %type <list> case_body case_args exc_list
 %type <value> cases
@@ -2639,19 +2640,19 @@ cmd_brace_block	: tLBRACE_ARG brace_body '}'
 
 fcall		: operation
                     {
-                        $$ = $1;
+                        $$ = new_fcall(p, $1, &@$);
                     /*% ripper: $:1 %*/
                     }
                 ;
 
 command		: fcall command_args       %prec tLOWEST
                     {
-                        $$ = new_call(p, NULL, 0, $1, $2, &@$, NULL, &@1);
+                        $$ = method_add_arg(p, &$1->base, $2, &@$);
                     /*% ripper: command!($:1, $:2) %*/
                     }
                 | fcall command_args cmd_brace_block
                     {
-                        pm_node_t *call = new_call(p, NULL, 0, $1, $2, &@$, NULL, &@1);
+                        pm_node_t *call = method_add_arg(p, &$1->base, $2, &@$);
                         block_dup_check(p, call, $3);
                         $$ = method_add_block(p, call, $3, &@$);
                     /*% ripper: method_add_block!(command!($:1, $:2), $:3) %*/
@@ -3448,8 +3449,7 @@ primary		: inline_primary
             | backref
             | tFID[fid]
                 {
-                    pm_node_t *call = new_fcall(p, $fid, &@fid);
-                    $$ = method_add_arg(p, call, new_list(p, &@$), &@$);
+                    $$ = &new_fcall(p, $fid, &@$)->base;
                 /*% ripper: method_add_arg!(fcall!($:fid), args_new!) %*/
                 }
             | k_begin[kw]
@@ -3532,8 +3532,7 @@ primary		: inline_primary
                 }
             | fcall[call] brace_block[block]
                 {
-                    pm_node_t *call = new_fcall(p, $call, &@call);
-                    $$ = method_add_block(p, method_add_arg(p, call, new_list(p, &@$), &@$), $block, &@$);
+                    $$ = method_add_block(p, &$call->base, $block, &@$);
                 /*% ripper: method_add_block!(method_add_arg!(fcall!($:call), args_new!), $:block) %*/
                 }
             | method_call
@@ -4205,7 +4204,7 @@ block_call	: command do_block
 
 method_call	: fcall paren_args
                     {
-                        $$ = method_add_arg(p, new_fcall(p, $1, &@1), $2, &@$);
+                        $$ = method_add_arg(p, &$1->base, $2, &@$);
                     /*% ripper: method_add_arg!(fcall!($:1), $:2) %*/
                     }
                 | primary_value call_op operation2 opt_paren_args
@@ -14585,7 +14584,7 @@ arg_paren(struct parser_params *p, p3_value_t arguments, const YYLTYPE *location
     return p3_to_sequence(args);
 }
 
-static pm_node_t *
+static pm_call_node_t *
 new_fcall(struct parser_params *p, ID name_value, const YYLTYPE *location)
 {
     struct parse3_data *q = p->prism;
@@ -14593,7 +14592,7 @@ new_fcall(struct parser_params *p, ID name_value, const YYLTYPE *location)
     n->name = p3_name(q, name_value);
     n->message_loc = n->base.location;
     n->base.flags = PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
-    return (pm_node_t *)n;
+    return n;
 }
 
 static pm_node_t *
