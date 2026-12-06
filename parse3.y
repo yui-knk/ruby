@@ -6874,8 +6874,8 @@ tokadd_string(struct parser_params *p,
               rb_encoding **encp, rb_encoding **enc)
 {
     int c;
-    parse3_string_begin(p);
     bool erred = false;
+    parse3_string_begin(p);
 
 #define mixed_error(enc1, enc2) \
     (void)(erred || (parser_mixed_error(p, enc1, enc2), erred = true))
@@ -7009,7 +7009,7 @@ tokadd_string(struct parser_params *p,
         tokadd(p, c);
     }
   terminate:
-    p->prism->string_lexing=false;
+    p->prism->string_lexing = false;
     if (*enc) *encp = *enc;
     return c;
 }
@@ -7547,8 +7547,12 @@ number_literal_suffix(struct parser_params *p, int mask)
 static enum yytokentype
 set_number_literal(struct parser_params *p, enum yytokentype type, int suffix, int base, int seen_point)
 {
-    if (suffix & NUM_SUFFIX_R) type = tRATIONAL;
-    if (suffix & NUM_SUFFIX_I) type = tIMAGINARY;
+    if (suffix & NUM_SUFFIX_R) {
+        type = tRATIONAL;
+    }
+    if (suffix & NUM_SUFFIX_I) {
+        type = tIMAGINARY;
+    }
     SET_LEX_STATE(EXPR_END);
     return type;
 }
@@ -7821,7 +7825,6 @@ parser_set_encode(struct parser_params *p, const char *name, long len)
         rb_ary_unshift(excargs[2], rb_sprintf("%"PRIsVALUE":%d", p->ruby_sourcefile_string, p->ruby_sourceline));
         VALUE exc = rb_make_exception(3, excargs);
         ruby_show_error_line(p, exc, &(YYLTYPE)RUBY_INIT_YYLLOC(), p->ruby_sourceline, p->lex.lastline);
-
 
         rb_exc_raise(exc);
     }
@@ -8862,7 +8865,6 @@ parse_ident(struct parser_params *p, int c, int cmd_state)
             return tLABEL;
         }
     }
-
 
     if (is_ascii && (!IS_lex_state(EXPR_DOT) || enforce_keyword_end)) {
         const struct kwtable *kw;
@@ -10191,26 +10193,26 @@ parse3_printf(struct parser_params *p, const char *fmt, ...)
 static pm_node_t *
 assignable(struct parser_params *p, ID id, const YYLTYPE *location)
 {
-    const char *error = NULL;
+    const char *err = 0;
     if (id) {
         switch (id) {
-          case keyword_self: error = "Can't change the value of self"; break;
-          case keyword_nil: error = "Can't assign to nil"; break;
-          case keyword_true: error = "Can't assign to true"; break;
-          case keyword_false: error = "Can't assign to false"; break;
-          case keyword__FILE__: error = "Can't assign to __FILE__"; break;
-          case keyword__LINE__: error = "Can't assign to __LINE__"; break;
-          case keyword__ENCODING__: error = "Can't assign to __ENCODING__"; break;
+          case keyword_self: err = "Can't change the value of self"; break;
+          case keyword_nil: err = "Can't assign to nil"; break;
+          case keyword_true: err = "Can't assign to true"; break;
+          case keyword_false: err = "Can't assign to false"; break;
+          case keyword__FILE__: err = "Can't assign to __FILE__"; break;
+          case keyword__LINE__: err = "Can't assign to __LINE__"; break;
+          case keyword__ENCODING__: err = "Can't assign to __ENCODING__"; break;
           default:
-            if (is_const_id(id) && p->ctxt.in_def) error = "dynamic constant assignment";
+            if (is_const_id(id) && p->ctxt.in_def) err = "dynamic constant assignment";
             break;
         }
     }
-    if (error) {
+    if (err) {
 #ifndef RIPPER
-        yyerror1(location, error);
+        yyerror1(location, err);
 #else
-        set_value(assign_error(p, error, p->s_lvalue));
+        set_value(assign_error(p, err, p->s_lvalue));
 #endif
         struct parse3_data *q = p->prism;
         return (pm_node_t *)(NEW_PM_NODE(error_recovery, ERROR_RECOVERY, p3_loc(q, location)));
@@ -10450,20 +10452,29 @@ is_static_content(const pm_node_t *node)
     if (!node) return true;
     const pm_node_list_t *elements;
     switch (node->type) {
-      case PM_ARRAY_NODE:
-        elements = &((const pm_array_node_t *)node)->elements;
-        break;
       case PM_HASH_NODE:
         elements = &((const pm_hash_node_t *)node)->elements;
+        break;
+      case PM_ARRAY_NODE:
+        elements = &((const pm_array_node_t *)node)->elements;
         break;
       case PM_ASSOC_NODE: {
         const pm_assoc_node_t *assoc = (const pm_assoc_node_t *)node;
         return is_static_content(assoc->key) && is_static_content(assoc->value);
       }
-      case PM_SYMBOL_NODE: case PM_REGULAR_EXPRESSION_NODE:
-      case PM_SOURCE_LINE_NODE: case PM_SOURCE_FILE_NODE: case PM_SOURCE_ENCODING_NODE:
-      case PM_INTEGER_NODE: case PM_FLOAT_NODE: case PM_RATIONAL_NODE: case PM_IMAGINARY_NODE:
-      case PM_STRING_NODE: case PM_NIL_NODE: case PM_TRUE_NODE: case PM_FALSE_NODE:
+      case PM_SYMBOL_NODE:
+      case PM_REGULAR_EXPRESSION_NODE:
+      case PM_SOURCE_LINE_NODE:
+      case PM_SOURCE_FILE_NODE:
+      case PM_SOURCE_ENCODING_NODE:
+      case PM_INTEGER_NODE:
+      case PM_FLOAT_NODE:
+      case PM_RATIONAL_NODE:
+      case PM_IMAGINARY_NODE:
+      case PM_STRING_NODE:
+      case PM_NIL_NODE:
+      case PM_TRUE_NODE:
+      case PM_FALSE_NODE:
         return true;
       default:
         return false;
@@ -10918,11 +10929,16 @@ pattern_has_capture(struct parser_params *p, pm_node_t *node)
             if (pattern_has_capture(p, pattern->elements.nodes[i])) return true;
         return pattern_has_capture(p, pattern->rest);
       }
-      case PM_ASSOC_NODE: return pattern_has_capture(p, ((pm_assoc_node_t *)node)->value);
-      case PM_ASSOC_SPLAT_NODE: return pattern_has_capture(p, ((pm_assoc_splat_node_t *)node)->value);
-      case PM_SPLAT_NODE: return pattern_has_capture(p, ((pm_splat_node_t *)node)->expression);
-      case PM_IMPLICIT_NODE: return pattern_has_capture(p, ((pm_implicit_node_t *)node)->value);
-      default: return false;
+      case PM_ASSOC_NODE:
+        return pattern_has_capture(p, ((pm_assoc_node_t *)node)->value);
+      case PM_ASSOC_SPLAT_NODE:
+        return pattern_has_capture(p, ((pm_assoc_splat_node_t *)node)->value);
+      case PM_SPLAT_NODE:
+        return pattern_has_capture(p, ((pm_splat_node_t *)node)->expression);
+      case PM_IMPLICIT_NODE:
+        return pattern_has_capture(p, ((pm_implicit_node_t *)node)->value);
+      default: /* values, constants, pins (`^x`, `^(expr)`) bind nothing */
+        return false;
     }
 }
 
@@ -11641,7 +11657,7 @@ parser_initialize(struct parser_params *p)
     p->delayed.token = NULL;
     p->frozen_string_literal = -1; /* not specified */
     rb_source_hash_init(&p->source_hash);
-#if   defined(RIPPER)
+#ifdef RIPPER
     p->result = Qnil;
     p->parsing_thread = Qnil;
     p->s_value = Qnil;
@@ -11660,7 +11676,7 @@ rb_ruby_parser_mark(void *ptr)
     struct parser_params *p = (struct parser_params*)ptr;
 
     rb_gc_mark(p->ruby_sourcefile_string);
-#if   defined(RIPPER)
+#ifdef RIPPER
     rb_gc_mark(p->value);
     rb_gc_mark(p->result);
     rb_gc_mark(p->parsing_thread);
@@ -11709,12 +11725,10 @@ rb_ruby_parser_free(void *ptr)
     struct parser_params *p = (struct parser_params*)ptr;
     struct local_vars *local, *prev;
 
-
     if (p->warn_duplicate_keys_table) {
         st_free_table(p->warn_duplicate_keys_table);
         p->warn_duplicate_keys_table = NULL;
     }
-
 
     if (p->tokenbuf) {
         ruby_xfree_sized(p->tokenbuf, p->toksiz);
@@ -13604,77 +13618,102 @@ cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool flip_f
                   sizeof(pm_regular_expression_node_t) == sizeof(pm_match_last_line_node_t));
     STATIC_ASSERT(parse3_interpolated_match_layout, sizeof(pm_interpolated_regular_expression_node_t) ==
                                                         sizeof(pm_interpolated_match_last_line_node_t));
-    if (!node)
-        return;
+    if (node == 0) return;
     pm_node_t *assigned = NULL;
     switch (node->type) {
-      case PM_LOCAL_VARIABLE_WRITE_NODE: assigned = ((pm_local_variable_write_node_t *)node)->value; break;
-      case PM_INSTANCE_VARIABLE_WRITE_NODE: assigned = ((pm_instance_variable_write_node_t *)node)->value; break;
-      case PM_GLOBAL_VARIABLE_WRITE_NODE: assigned = ((pm_global_variable_write_node_t *)node)->value; break;
-      case PM_CLASS_VARIABLE_WRITE_NODE: assigned = ((pm_class_variable_write_node_t *)node)->value; break;
-      case PM_CONSTANT_WRITE_NODE: assigned = ((pm_constant_write_node_t *)node)->value; break;
-      case PM_CONSTANT_PATH_WRITE_NODE: assigned = ((pm_constant_path_write_node_t *)node)->value; break;
-      case PM_MULTI_WRITE_NODE: assigned = ((pm_multi_write_node_t *)node)->value; break;
-      default: break;
+      case PM_MULTI_WRITE_NODE:
+        assigned = ((pm_multi_write_node_t *)node)->value;
+        break;
+      case PM_LOCAL_VARIABLE_WRITE_NODE:
+        assigned = ((pm_local_variable_write_node_t *)node)->value;
+        break;
+      case PM_GLOBAL_VARIABLE_WRITE_NODE:
+        assigned = ((pm_global_variable_write_node_t *)node)->value;
+        break;
+      case PM_INSTANCE_VARIABLE_WRITE_NODE:
+        assigned = ((pm_instance_variable_write_node_t *)node)->value;
+        break;
+      case PM_CLASS_VARIABLE_WRITE_NODE:
+        assigned = ((pm_class_variable_write_node_t *)node)->value;
+        break;
+      case PM_CONSTANT_WRITE_NODE:
+        assigned = ((pm_constant_write_node_t *)node)->value;
+        break;
+      case PM_CONSTANT_PATH_WRITE_NODE:
+        assigned = ((pm_constant_path_write_node_t *)node)->value;
+        break;
+      default:
+        break;
     }
-    if (assigned && is_static_content(assigned))
+    if (assigned && is_static_content(assigned)) {
         rb_warn0L(parse3_node_line(p, assigned), "found '= literal' in conditional, should be ==");
+    }
+
     switch (node->type) {
-    case PM_PARENTHESES_NODE:
+      case PM_PARENTHESES_NODE:
         cond0(p, ((pm_parentheses_node_t *)node)->body, type, flip_flop);
         break;
-    case PM_STATEMENTS_NODE: {
+
+      case PM_INTERPOLATED_STRING_NODE:
+      case PM_STRING_NODE:
+      case PM_SOURCE_FILE_NODE:
+        SWITCH_BY_COND_TYPE(type, warn, "string ");
+        break;
+
+      case PM_REGULAR_EXPRESSION_NODE:
+        if (!e_option_supplied(p)) SWITCH_BY_COND_TYPE(type, warn, "regex ");
+        node->type = PM_MATCH_LAST_LINE_NODE;
+        break;
+
+      case PM_INTERPOLATED_REGULAR_EXPRESSION_NODE:
+        if (!e_option_supplied(p)) SWITCH_BY_COND_TYPE(type, warning, "regex ");
+        node->type = PM_INTERPOLATED_MATCH_LAST_LINE_NODE;
+        break;
+
+      case PM_STATEMENTS_NODE: {
         pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
         if (body->size)
             cond0(p, body->nodes[body->size - 1], type, flip_flop && body->size == 1);
         break;
-    }
-    case PM_AND_NODE:
+      }
+
+      case PM_AND_NODE:
         cond0(p, ((pm_and_node_t *)node)->left, COND_IN_COND, true);
         cond0(p, ((pm_and_node_t *)node)->right, COND_IN_COND, true);
         break;
-    case PM_OR_NODE:
+      case PM_OR_NODE:
         cond0(p, ((pm_or_node_t *)node)->left, COND_IN_COND, true);
         cond0(p, ((pm_or_node_t *)node)->right, COND_IN_COND, true);
         break;
-    case PM_RANGE_NODE:
+
+      case PM_RANGE_NODE:
         if (flip_flop) {
             cond0(p, ((pm_range_node_t *)node)->left, COND_IN_FF, false);
             cond0(p, ((pm_range_node_t *)node)->right, COND_IN_FF, false);
             node->type = PM_FLIP_FLOP_NODE;
         }
         break;
-    case PM_REGULAR_EXPRESSION_NODE:
-        if (!e_option_supplied(p)) SWITCH_BY_COND_TYPE(type, warn, "regex ");
-        node->type = PM_MATCH_LAST_LINE_NODE;
-        break;
-    case PM_INTERPOLATED_REGULAR_EXPRESSION_NODE:
-        if (!e_option_supplied(p)) SWITCH_BY_COND_TYPE(type, warning, "regex ");
-        node->type = PM_INTERPOLATED_MATCH_LAST_LINE_NODE;
-        break;
-    case PM_STRING_NODE:
-    case PM_INTERPOLATED_STRING_NODE:
-    case PM_SOURCE_FILE_NODE:
-        SWITCH_BY_COND_TYPE(type, warn, "string ");
-        break;
-    case PM_SYMBOL_NODE:
-    case PM_INTERPOLATED_SYMBOL_NODE:
+
+      case PM_SYMBOL_NODE:
+      case PM_INTERPOLATED_SYMBOL_NODE:
         SWITCH_BY_COND_TYPE(type, warning, "symbol ");
         break;
-    case PM_INTEGER_NODE:
+
+      case PM_INTEGER_NODE:
         if (type == COND_IN_FF) {
             if (!e_option_supplied(p)) rb_warn0("integer literal in flip-flop");
             break;
         }
         /* fall through */
-    case PM_FLOAT_NODE:
-    case PM_RATIONAL_NODE:
-    case PM_IMAGINARY_NODE:
-    case PM_SOURCE_LINE_NODE:
-    case PM_SOURCE_ENCODING_NODE:
+      case PM_FLOAT_NODE:
+      case PM_RATIONAL_NODE:
+      case PM_IMAGINARY_NODE:
+      case PM_SOURCE_LINE_NODE:
+      case PM_SOURCE_ENCODING_NODE:
         SWITCH_BY_COND_TYPE(type, warning, "");
         break;
-    default:
+
+      default:
         break;
     }
 }
@@ -13907,8 +13946,8 @@ p3_void_value(pm_node_t *node)
 static int
 value_expr(struct parser_params *p, pm_node_t *node)
 {
-    pm_node_t *invalid = p3_void_value(node);
-    if (invalid) {
+    pm_node_t *void_node = p3_void_value(node);
+    if (void_node) {
         compile_error(p, "void value expression");
         return FALSE;
     }
