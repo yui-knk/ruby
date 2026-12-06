@@ -13904,7 +13904,7 @@ p3_match_write(struct parser_params *p, pm_call_node_t *call, const pm_regexp_ma
 
 /* Preserve value-expression checks using the directly constructed Prism tree. */
 static pm_node_t *
-p3_void_value(pm_node_t *node)
+value_expr_check(pm_node_t *node)
 {
     if (!node)
         return NULL;
@@ -13912,24 +13912,24 @@ p3_void_value(pm_node_t *node)
       case PM_BEGIN_NODE: {
         pm_begin_node_t *n = (pm_begin_node_t *)node;
         if (n->ensure_clause) {
-            pm_node_t *ensure = p3_void_value((pm_node_t *)n->ensure_clause->statements);
+            pm_node_t *ensure = value_expr_check((pm_node_t *)n->ensure_clause->statements);
             if (ensure)
                 return ensure;
         }
-        pm_node_t *invalid = p3_void_value((pm_node_t *)n->statements);
+        pm_node_t *invalid = value_expr_check((pm_node_t *)n->statements);
         if (!n->rescue_clause)
             return invalid;
         if (!invalid && !n->else_clause)
             return NULL;
         for (pm_rescue_node_t *clause = n->rescue_clause; clause; clause = clause->subsequent) {
-            pm_node_t *next = p3_void_value((pm_node_t *)clause->statements);
+            pm_node_t *next = value_expr_check((pm_node_t *)clause->statements);
             if (!next)
                 return NULL;
             if (!invalid)
                 invalid = next;
         }
         if (n->else_clause)
-            return p3_void_value((pm_node_t *)n->else_clause);
+            return value_expr_check((pm_node_t *)n->else_clause);
         return invalid;
       }
       case PM_RETURN_NODE:
@@ -13942,7 +13942,7 @@ p3_void_value(pm_node_t *node)
       case PM_CASE_NODE:
       case PM_CASE_MATCH_NODE: {
         pm_case_node_t *n = (pm_case_node_t *)node;
-        pm_node_t *invalid = p3_void_value((pm_node_t *)n->else_clause);
+        pm_node_t *invalid = value_expr_check((pm_node_t *)n->else_clause);
         if (!invalid)
             return NULL;
         for (uint32_t i = 0; i < n->conditions.size; i++) {
@@ -13950,7 +13950,7 @@ p3_void_value(pm_node_t *node)
             pm_statements_node_t *statements = condition->type == PM_WHEN_NODE
                                                    ? ((pm_when_node_t *)condition)->statements
                                                    : ((pm_in_node_t *)condition)->statements;
-            if (!p3_void_value((pm_node_t *)statements))
+            if (!value_expr_check((pm_node_t *)statements))
                 return NULL;
         }
         return invalid;
@@ -13958,25 +13958,25 @@ p3_void_value(pm_node_t *node)
       case PM_STATEMENTS_NODE: {
         pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
         for (uint32_t i = 0; i < body->size; i++) {
-            pm_node_t *invalid = p3_void_value(body->nodes[i]);
+            pm_node_t *invalid = value_expr_check(body->nodes[i]);
             if (invalid)
                 return invalid;
         }
         return NULL;
       }
       case PM_PARENTHESES_NODE:
-        return p3_void_value(((pm_parentheses_node_t *)node)->body);
+        return value_expr_check(((pm_parentheses_node_t *)node)->body);
       case PM_ELSE_NODE:
-        return p3_void_value((pm_node_t *)((pm_else_node_t *)node)->statements);
+        return value_expr_check((pm_node_t *)((pm_else_node_t *)node)->statements);
       case PM_IF_NODE: {
         pm_if_node_t *n = (pm_if_node_t *)node;
-        pm_node_t *left = p3_void_value((pm_node_t *)n->statements);
-        return left && p3_void_value(n->subsequent) ? left : NULL;
+        pm_node_t *left = value_expr_check((pm_node_t *)n->statements);
+        return left && value_expr_check(n->subsequent) ? left : NULL;
       }
       case PM_UNLESS_NODE: {
         pm_unless_node_t *n = (pm_unless_node_t *)node;
-        pm_node_t *left = p3_void_value((pm_node_t *)n->statements);
-        return left && p3_void_value((pm_node_t *)n->else_clause) ? left : NULL;
+        pm_node_t *left = value_expr_check((pm_node_t *)n->statements);
+        return left && value_expr_check((pm_node_t *)n->else_clause) ? left : NULL;
       }
       default:
         return NULL;
@@ -13986,7 +13986,7 @@ p3_void_value(pm_node_t *node)
 static int
 value_expr(struct parser_params *p, pm_node_t *node)
 {
-    pm_node_t *void_node = p3_void_value(node);
+    pm_node_t *void_node = value_expr_check(node);
     if (void_node) {
         compile_error(p, "void value expression");
         return FALSE;
