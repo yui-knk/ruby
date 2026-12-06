@@ -972,6 +972,7 @@ set_embraced_location(struct parser_params *p, pm_block_node_t *node, const rb_c
 #endif
 
 
+static void p3_conditional_end(pm_node_t *node, pm_location_t end);
 static pm_node_t *new_if(struct parser_params *p, enum p3_if_kind kind, pm_node_t *predicate_value, pm_node_t *body, pm_node_t *tail, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword, const YYLTYPE *end_keyword);
 static pm_node_t *new_unless(struct parser_params *p, enum p3_unless_kind kind, pm_node_t *predicate_value, pm_node_t *body, pm_node_t *tail, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword, const YYLTYPE *end_keyword);
 static pm_node_t *logop(struct parser_params *p, ID id, pm_node_t *left, pm_node_t *right, const YYLTYPE *op_loc, const YYLTYPE *loc);
@@ -3533,6 +3534,7 @@ primary		: inline_primary
               if_tail[tail]
               k_end[k_end]
                 {
+                    p3_conditional_end($tail, p3_loc(p->prism, &@k_end));
                     $$ = new_if(p, P3_IF, $cond, $body, $tail, &@$, &@kw, &@then, &@k_end);
                 /*% ripper: if!($:cond, $:body, $:tail) %*/
                 }
@@ -3889,7 +3891,7 @@ k_yield 	: keyword_yield
                     }
                 ;
 
-then		: term { @$.beg_pos = @$.end_pos; }
+then		: term { @$ = NULL_LOC; }
                 | keyword_then
                 | term keyword_then { @$ = @2; }
                 ;
@@ -13984,13 +13986,13 @@ p3_conditional_end(pm_node_t *node, pm_location_t end)
         if (node->type == PM_IF_NODE) {
             pm_if_node_t *branch = (pm_if_node_t *)node;
             branch->end_keyword_loc = end;
-            branch->base.location = p3_join(branch->base.location, end);
+            branch->base.location = p3_join(branch->if_keyword_loc, end);
             node = branch->subsequent;
         }
         else if (node->type == PM_ELSE_NODE) {
             pm_else_node_t *branch = (pm_else_node_t *)node;
             branch->end_keyword_loc = end;
-            branch->base.location = p3_join(branch->base.location, end);
+            branch->base.location = p3_join(branch->else_keyword_loc, end);
             break;
         }
         else
@@ -14154,11 +14156,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         for (uint32_t i = 0; i < body->size; i++)
             if (body->nodes[i]->type == PM_PRE_EXECUTION_NODE)
                 node->flags |= PM_STATEMENTS_FLAGS_CONTAINS_PRE_EXECUTION;
-        break;
-    }
-    case PM_IF_NODE: {
-        pm_if_node_t *n = (pm_if_node_t *)node;
-        p3_conditional_end(n->subsequent, n->end_keyword_loc);
         break;
     }
     case PM_UNLESS_NODE: {
