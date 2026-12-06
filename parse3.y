@@ -10507,6 +10507,39 @@ is_static_content(const pm_node_t *node)
     return 1;
 }
 
+static void
+assign_in_cond(struct parser_params *p, pm_node_t *node)
+{
+    pm_node_t *assigned;
+    switch (node->type) {
+      case PM_MULTI_WRITE_NODE:
+        assigned = ((pm_multi_write_node_t *)node)->value;
+        break;
+      case PM_LOCAL_VARIABLE_WRITE_NODE:
+        assigned = ((pm_local_variable_write_node_t *)node)->value;
+        break;
+      case PM_GLOBAL_VARIABLE_WRITE_NODE:
+        assigned = ((pm_global_variable_write_node_t *)node)->value;
+        break;
+      case PM_INSTANCE_VARIABLE_WRITE_NODE:
+        assigned = ((pm_instance_variable_write_node_t *)node)->value;
+        break;
+      case PM_CLASS_VARIABLE_WRITE_NODE:
+        assigned = ((pm_class_variable_write_node_t *)node)->value;
+        break;
+      case PM_CONSTANT_WRITE_NODE:
+        assigned = ((pm_constant_write_node_t *)node)->value;
+        break;
+      case PM_CONSTANT_PATH_WRITE_NODE:
+        assigned = ((pm_constant_path_write_node_t *)node)->value;
+        break;
+      default:
+        return;
+    }
+    if (assigned && is_static_content(assigned)) {
+        rb_warn0L(parse3_node_line(p, assigned), "found '= literal' in conditional, should be ==");
+    }
+}
 
 #define SWITCH_BY_COND_TYPE(t, w, arg) do { \
     switch (t) { \
@@ -13651,35 +13684,7 @@ cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool flip_f
     STATIC_ASSERT(parse3_interpolated_match_layout, sizeof(pm_interpolated_regular_expression_node_t) ==
                                                         sizeof(pm_interpolated_match_last_line_node_t));
     if (node == 0) return;
-    pm_node_t *assigned = NULL;
-    switch (node->type) {
-      case PM_MULTI_WRITE_NODE:
-        assigned = ((pm_multi_write_node_t *)node)->value;
-        break;
-      case PM_LOCAL_VARIABLE_WRITE_NODE:
-        assigned = ((pm_local_variable_write_node_t *)node)->value;
-        break;
-      case PM_GLOBAL_VARIABLE_WRITE_NODE:
-        assigned = ((pm_global_variable_write_node_t *)node)->value;
-        break;
-      case PM_INSTANCE_VARIABLE_WRITE_NODE:
-        assigned = ((pm_instance_variable_write_node_t *)node)->value;
-        break;
-      case PM_CLASS_VARIABLE_WRITE_NODE:
-        assigned = ((pm_class_variable_write_node_t *)node)->value;
-        break;
-      case PM_CONSTANT_WRITE_NODE:
-        assigned = ((pm_constant_write_node_t *)node)->value;
-        break;
-      case PM_CONSTANT_PATH_WRITE_NODE:
-        assigned = ((pm_constant_path_write_node_t *)node)->value;
-        break;
-      default:
-        break;
-    }
-    if (assigned && is_static_content(assigned)) {
-        rb_warn0L(parse3_node_line(p, assigned), "found '= literal' in conditional, should be ==");
-    }
+    assign_in_cond(p, node);
 
     switch (node->type) {
       case PM_PARENTHESES_NODE:
