@@ -1095,7 +1095,7 @@ RUBY_SYMBOL_EXPORT_END
 
 static void flush_string_content(struct parser_params *p, rb_encoding *enc, size_t back);
 static void error_duplicate_pattern_variable(struct parser_params *p, ID id, const YYLTYPE *loc);
-static bool pattern_has_capture(struct parser_params *p, pm_node_t *node);
+static int pattern_has_capture(struct parser_params *p, pm_node_t *node);
 static VALUE pattern_key_string(struct parser_params *p, pm_node_t *node);
 static void error_duplicate_pattern_key(struct parser_params *p, ID key, const YYLTYPE *loc);
 static VALUE formal_argument_error(struct parser_params *p, ID id);
@@ -10916,10 +10916,10 @@ error_duplicate_pattern_key(struct parser_params *p, ID key, const YYLTYPE *loc)
 }
 
 /* Does the pattern node bind any (non-private) local variable? */
-static bool
+static int
 pattern_has_capture(struct parser_params *p, pm_node_t *node)
 {
-    if (!node) return false;
+    if (!node) return 0;
     switch (node->type) {
       case PM_LOCAL_VARIABLE_TARGET_NODE: {
         pm_constant_id_t id = ((pm_local_variable_target_node_t *)node)->name;
@@ -10935,21 +10935,21 @@ pattern_has_capture(struct parser_params *p, pm_node_t *node)
       case PM_ARRAY_PATTERN_NODE: {
         pm_array_pattern_node_t *pattern = (pm_array_pattern_node_t *)node;
         for (uint32_t i = 0; i < pattern->requireds.size; i++)
-            if (pattern_has_capture(p, pattern->requireds.nodes[i])) return true;
+            if (pattern_has_capture(p, pattern->requireds.nodes[i])) return 1;
         for (uint32_t i = 0; i < pattern->posts.size; i++)
-            if (pattern_has_capture(p, pattern->posts.nodes[i])) return true;
+            if (pattern_has_capture(p, pattern->posts.nodes[i])) return 1;
         return pattern_has_capture(p, pattern->rest);
       }
       case PM_FIND_PATTERN_NODE: {
         pm_find_pattern_node_t *pattern = (pm_find_pattern_node_t *)node;
         for (uint32_t i = 0; i < pattern->requireds.size; i++)
-            if (pattern_has_capture(p, pattern->requireds.nodes[i])) return true;
+            if (pattern_has_capture(p, pattern->requireds.nodes[i])) return 1;
         return pattern_has_capture(p, (pm_node_t *)pattern->left) || pattern_has_capture(p, (pm_node_t *)pattern->right);
       }
       case PM_HASH_PATTERN_NODE: {
         pm_hash_pattern_node_t *pattern = (pm_hash_pattern_node_t *)node;
         for (uint32_t i = 0; i < pattern->elements.size; i++)
-            if (pattern_has_capture(p, pattern->elements.nodes[i])) return true;
+            if (pattern_has_capture(p, pattern->elements.nodes[i])) return 1;
         return pattern_has_capture(p, pattern->rest);
       }
       case PM_ASSOC_NODE:
@@ -10961,7 +10961,7 @@ pattern_has_capture(struct parser_params *p, pm_node_t *node)
       case PM_IMPLICIT_NODE:
         return pattern_has_capture(p, ((pm_implicit_node_t *)node)->value);
       default: /* values, constants, pins (`^x`, `^(expr)`) bind nothing */
-        return false;
+        return 0;
     }
 }
 
