@@ -14121,6 +14121,12 @@ value_expr_check(pm_node_t *node)
             return value_expr_check((pm_node_t *)n->else_clause);
         return invalid;
       }
+      case PM_RESCUE_MODIFIER_NODE: {
+        /* void only if both children are void */
+        pm_rescue_modifier_node_t *rescue = (pm_rescue_modifier_node_t *)node;
+        pm_node_t *invalid = value_expr_check(rescue->expression);
+        return invalid && value_expr_check(rescue->rescue_expression) ? invalid : NULL;
+      }
       case PM_RETURN_NODE:
       case PM_BREAK_NODE:
       case PM_NEXT_NODE:
