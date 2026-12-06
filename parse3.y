@@ -11494,6 +11494,8 @@ new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_nod
             return p3_shareable(p, (pm_node_t *)n, shareability);
         }
       }
+      case PM_ERROR_RECOVERY_NODE:
+        return target;
       default:
         rb_raise(rb_eSyntaxError, "parse3.y: invalid operator assignment");
     }
