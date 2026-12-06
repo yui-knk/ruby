@@ -9779,6 +9779,8 @@ call_bin_op(struct parser_params *p, pm_node_t *recv, ID id, pm_node_t *arg1,
     expr->name = p3_name(q, id);
     expr->arguments = p3_args(q, p3_from_node(arg1));
     expr->message_loc = p3_loc(q, op_loc);
+    if (recv->type == PM_SELF_NODE)
+        expr->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
     return (pm_node_t *)expr;
 }
 
