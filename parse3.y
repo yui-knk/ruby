@@ -15767,7 +15767,16 @@ new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *cond
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
-    pm_node_list_t conditions = p3_list(q, p3_from_sequence(conditions_value));
+    pm_node_list_t conditions = {0};
+    p3_value_t branch = p3_from_sequence(conditions_value);
+    /* case_body and p_case_body build [branch, subsequent] pairs. */
+    while (p3_sequence_p(branch)) {
+        pm_node_list_append(q->arena, &conditions, p3_node(p3_sequence_at(branch, 0)));
+        branch = p3_sequence_at(branch, 1);
+    }
+    pm_node_t *tail = p3_node(branch);
+    if (tail)
+        pm_node_list_append(q->arena, &conditions, tail);
     check_literal_when(p, &conditions);
     bool pattern = false;
     pm_else_node_t *otherwise = NULL;
