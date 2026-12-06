@@ -2015,6 +2015,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %rule def_endless_method(bodystmt) <node>
                 : defn_head[head] f_opt_paren_args[args] '=' bodystmt
                     {
+                        endless_method_name(p, $head->name, &@head);
                         local_pop(p);
                         $$ = new_bodystmt(p, $bodystmt, NULL, NULL, NULL, &@$, NULL);
                         $$ = new_defn(p, $head, $args, $$, true, &@$, &@3);
@@ -2023,6 +2024,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                     }
                 | defs_head[head] f_opt_paren_args[args] '=' bodystmt
                     {
+                        endless_method_name(p, $head->name, &@head);
                         local_pop(p);
                         $$ = new_bodystmt(p, $bodystmt, NULL, NULL, NULL, &@$, NULL);
                         $$ = new_defn(p, $head, $args, $$, true, &@$, &@3);
@@ -15246,7 +15248,6 @@ new_defn(struct parser_params *p, struct def_head *head, pm_parameters_node_t *p
     node->end_keyword_loc = endless ? (pm_location_t){0} : p3_loc(q, ending);
     p3_delimiters(q, p3_from_node(&parameters->base), &node->lparen_loc, &node->rparen_loc);
     if (endless) {
-        endless_method_name(p, head->name, location);
         node->equal_loc = p3_loc(q, ending);
     }
     return &node->base;
