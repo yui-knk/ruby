@@ -7962,7 +7962,9 @@ here_document(struct parser_params *p, rb_strterm_heredoc_t *here)
 static int
 arg_ambiguous(struct parser_params *p, char c)
 {
-#ifdef RIPPER
+#ifndef RIPPER
+    rb_warning1("ambiguous first argument; put parentheses or a space even after '%c' operator", WARN_I(c));
+#else
     dispatch1(arg_ambiguous, rb_usascii_str_new(&c, 1));
 #endif
     return TRUE;
