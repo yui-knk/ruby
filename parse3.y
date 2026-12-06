@@ -223,6 +223,7 @@ static const pm_regexp_match_t *p3_regexp(struct parser_params *p, pm_node_t *no
 static pm_node_t *p3_match_write(struct parser_params *p, pm_call_node_t *call, const pm_regexp_match_t *match);
 
 static pm_location_t p3_loc(struct parse3_data *q, const rb_code_location_t *loc);
+static rb_code_location_t node_code_location(struct parser_params *p, const pm_node_t *node);
 #define NEW_PM_NODE(type, upper, loc)                                                                                 \
     ((pm_##type##_node_t *)p3_alloc(q, PM_##upper##_NODE, sizeof(pm_##type##_node_t), (loc)))
 
@@ -964,6 +965,50 @@ set_embraced_location(struct parser_params *p, pm_block_node_t *node, const rb_c
     node->opening_loc = p3_loc(q, beg);
     node->closing_loc = p3_loc(q, end);
     node->base.location = p3_join(node->opening_loc, node->closing_loc);
+}
+
+
+static pm_node_t *
+last_expr_node(pm_node_t *expr)
+{
+    while (expr) {
+        if (expr->type == PM_STATEMENTS_NODE && ((pm_statements_node_t *)expr)->body.size) {
+            pm_node_list_t *body = &((pm_statements_node_t *)expr)->body;
+            expr = body->nodes[body->size - 1];
+        }
+        else if (expr->type == PM_PARENTHESES_NODE && ((pm_parentheses_node_t *)expr)->body) {
+            expr = ((pm_parentheses_node_t *)expr)->body;
+        }
+        else if (expr->type == PM_BEGIN_NODE && ((pm_begin_node_t *)expr)->statements &&
+                 !((pm_begin_node_t *)expr)->rescue_clause && !((pm_begin_node_t *)expr)->ensure_clause) {
+            expr = &((pm_begin_node_t *)expr)->statements->base;
+        }
+        else {
+            break;
+        }
+    }
+    return expr;
+}
+
+static bool
+literal_array_p(const pm_array_node_t *array)
+{
+    /* Match parse.y's LIST/ZLIST representation, not static-literal flags. */
+    const pm_node_list_t *elements = &array->elements;
+    if (elements->size && elements->nodes[0]->type == PM_SPLAT_NODE) {
+        /* A lone splat stays SPLAT; a following keyword hash uses arg_append,
+         * not last_arg_append, so it cannot fold the leading splat either. */
+        if (elements->size == 1 || elements->nodes[1]->type == PM_KEYWORD_HASH_NODE) return false;
+    }
+    for (uint32_t i = 0; i < elements->size; i++) {
+        if (elements->nodes[i]->type == PM_SPLAT_NODE) {
+            const pm_node_t *value = ((const pm_splat_node_t *)elements->nodes[i])->expression;
+            if (!value || value->type != PM_ARRAY_NODE) return false;
+            const pm_array_node_t *operand = (const pm_array_node_t *)value;
+            if (!operand->elements.size || !literal_array_p(operand)) return false;
+        }
+    }
+    return true;
 }
 
 
@@ -5448,7 +5493,34 @@ opt_comma	: ','?
 
 singleton	: value_expr(singleton_expr)
                     {
-
+                        pm_node_t *expr = last_expr_node($1);
+                        switch (expr->type) {
+                          case PM_ARRAY_NODE:
+                            if (!literal_array_p((const pm_array_node_t *)expr)) break;
+                            /* fall through */
+                          case PM_STRING_NODE:
+                          case PM_INTERPOLATED_STRING_NODE:
+                          case PM_X_STRING_NODE:
+                          case PM_INTERPOLATED_X_STRING_NODE:
+                          case PM_REGULAR_EXPRESSION_NODE:
+                          case PM_INTERPOLATED_REGULAR_EXPRESSION_NODE:
+                          case PM_SYMBOL_NODE:
+                          case PM_SOURCE_LINE_NODE:
+                          case PM_SOURCE_FILE_NODE:
+                          case PM_SOURCE_ENCODING_NODE:
+                          case PM_INTEGER_NODE:
+                          case PM_FLOAT_NODE:
+                          case PM_RATIONAL_NODE:
+                          case PM_IMAGINARY_NODE:
+                          case PM_INTERPOLATED_SYMBOL_NODE: {
+                            YYLTYPE loc = node_code_location(p, expr);
+                            yyerror1(&loc, "can't define singleton method for literals");
+                            break;
+                          }
+                          default:
+                            break;
+                        }
+                        $$ = $1;
                     }
                 ;
 
@@ -12188,6 +12260,22 @@ p3_loc(struct parse3_data *q, const rb_code_location_t *loc)
         if (last == 0) end += 3;
     }
     return (pm_location_t){start, end >= start ? end - start : 0};
+}
+
+
+static rb_code_location_t
+node_code_location(struct parser_params *p, const pm_node_t *node)
+{
+    struct parse3_data *q = p->prism;
+    int start_line = pm_parser_start_line(q->parser);
+    const pm_line_offset_list_t *lines = pm_parser_line_offsets(q->parser);
+    pm_line_column_t beg = pm_line_offset_list_line_column(lines, node->location.start, start_line);
+    pm_line_column_t end = pm_line_offset_list_line_column(lines, node->location.start + node->location.length, start_line);
+    if (RSTRING_LEN(q->source) >= 3 && memcmp(RSTRING_PTR(q->source), "\xef\xbb\xbf", 3) == 0) {
+        if (beg.line == start_line) beg.column -= 3;
+        if (end.line == start_line) end.column -= 3;
+    }
+    return (rb_code_location_t){{beg.line, beg.column}, {end.line, end.column}};
 }
 
 static pm_node_t *
