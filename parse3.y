@@ -998,6 +998,8 @@ static pm_parameters_node_t *new_args(struct parser_params *, struct p3_sequence
 static pm_parameters_node_t *new_args_tail(struct parser_params *p, struct p3_sequence *keywords, pm_node_t *kwrest, pm_node_t *block, const YYLTYPE *location);
 static pm_node_t *new_kw_arg(struct parser_params *p, ID name, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *name_location);
 
+static pm_node_t *negate_lit(struct parser_params *p, pm_node_t *node, const YYLTYPE *loc);
+
 static pm_node_t *gettable(struct parser_params *p, ID id, const YYLTYPE *location);
 static pm_node_t *assignable(struct parser_params *p, ID id, const YYLTYPE *location);
 
@@ -5101,7 +5103,8 @@ dsym		: tSYMBEG string_contents tSTRING_END
 numeric 	: simple_numeric
                 | tUMINUS_NUM simple_numeric   %prec tLOWEST
                     {
-                        $$ = call_uni_op(p, idUMinus, $2, &@$, &@1, NULL, NULL);
+                        $$ = $2;
+                        negate_lit(p, $$, &@$);
                     /*% ripper: unary!(ID2VAL(idUMinus), $:2) %*/
                     }
                 ;
@@ -9760,25 +9763,6 @@ call_uni_op(struct parser_params *p, ID operator, pm_node_t *value, const YYLTYP
     pm_location_t loc = p3_loc(q, location);
     value_expr(p, value);
     const char *op = rb_id2name(operator);
-    pm_node_t *number =
-        value && value->type == PM_IMAGINARY_NODE ? ((pm_imaginary_node_t *)value)->numeric : value;
-    if (strcmp(op, "-@") == 0 && value->location.start == loc.start + 1 && number &&
-        (number->type == PM_INTEGER_NODE || number->type == PM_FLOAT_NODE ||
-         number->type == PM_RATIONAL_NODE)) {
-        if (number->type == PM_INTEGER_NODE)
-            ((pm_integer_node_t *)number)->value.negative =
-                !((pm_integer_node_t *)number)->value.negative;
-        else if (number->type == PM_FLOAT_NODE)
-            ((pm_float_node_t *)number)->value = -((pm_float_node_t *)number)->value;
-        else
-            ((pm_rational_node_t *)number)->numerator.negative =
-                !((pm_rational_node_t *)number)->numerator.negative;
-        value->location = loc;
-        number->location = loc;
-        if (value != number)
-            number->location.length--;
-        return value;
-    }
     pm_call_node_t *n =
         p3_call(q, value, operator == idNOT ? '!' : operator, P3_NONE, loc);
     if (!value && strcmp(op, "not") == 0) {
@@ -10514,6 +10498,28 @@ logop(struct parser_params *p, ID id, pm_node_t *left, pm_node_t *right,
         op->operator_loc = p3_loc(q, op_loc);
         return &op->base;
     }
+}
+
+static pm_node_t *
+negate_lit(struct parser_params *p, pm_node_t *node, const YYLTYPE *loc)
+{
+    pm_node_t *number = node->type == PM_IMAGINARY_NODE ? ((pm_imaginary_node_t *)node)->numeric : node;
+    switch (number->type) {
+      case PM_INTEGER_NODE:
+        ((pm_integer_node_t *)number)->value.negative = true;
+        break;
+      case PM_FLOAT_NODE:
+        ((pm_float_node_t *)number)->value = -((pm_float_node_t *)number)->value;
+        break;
+      case PM_RATIONAL_NODE:
+        ((pm_rational_node_t *)number)->numerator.negative = true;
+        break;
+    }
+    node->location = p3_loc(p->prism, loc);
+    number->location = node->location;
+    if (node != number)
+        number->location.length--;
+    return node;
 }
 
 static pm_parameters_node_t *
