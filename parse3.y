@@ -151,7 +151,6 @@ static inline bool p3_none_p(p3_value_t v) { return v.kind == P3_ABSENT; }
 static inline bool p3_sequence_p(p3_value_t v) { return v.kind == P3_SEQUENCE; }
 static inline bool p3_text_p(p3_value_t v) { return v.kind == P3_TEXT; }
 static inline p3_value_t p3_number(int n) { return (p3_value_t){.kind = P3_NUMBER, .number = n}; }
-static inline int p3_number_get(p3_value_t v) { return v.number; }
 static inline long p3_sequence_size(p3_value_t v) { return v.kind != P3_SEQUENCE ? 0 : v.sequence->nodes_only ? v.sequence->nodes.size : v.sequence->size; }
 static inline p3_value_t p3_sequence_at(p3_value_t v, long i) {
     if (v.kind != P3_SEQUENCE) return P3_NONE;
@@ -277,7 +276,7 @@ static pm_node_t *new_paren(struct parser_params *p, pm_node_t *body_value, cons
 static pm_node_t *new_string_content(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *string_append(struct parser_params *p, pm_node_t *string, pm_node_t *part_value, const YYLTYPE *location);
 enum p3_string_literal_kind { P3_DYNA_SYMBOL, P3_REGEXP_LITERAL, P3_STRING_LITERAL, P3_XSTRING_LITERAL };
-static pm_node_t *new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, p3_value_t options_value, const YYLTYPE *location);
+static pm_node_t *new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, int options, const YYLTYPE *location);
 static pm_node_t *new_symbol(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *name_location);
 static pm_node_t *new_embexpr(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_dvar(struct parser_params *p, pm_node_t *variable, const YYLTYPE *location, const YYLTYPE *operator);
@@ -4752,7 +4751,7 @@ p_kw_label	: tLABEL
                 | tSTRING_BEG string_contents tLABEL_END
                     {
                         YYLTYPE loc = code_loc_gen(&@1, &@3);
-                        $$ = new_string_literal(p, P3_DYNA_SYMBOL, $2, P3_NONE, &loc);
+                        $$ = new_string_literal(p, P3_DYNA_SYMBOL, $2, 0, &loc);
                         if ($$->type != PM_SYMBOL_NODE) {
                             yyerror1(&loc, "symbol literal with interpolation is not allowed");
                             $$ = new_label(p, rb_intern_str(STR_NEW0()), &loc);
@@ -4923,7 +4922,7 @@ string		: tCHAR
 
 string1		: tSTRING_BEG string_contents tSTRING_END
                     {
-                        $$ = new_string_literal(p, P3_STRING_LITERAL, heredoc_dedent(p, $2, p->heredoc_indent, &@$), P3_NONE, &@$);
+                        $$ = new_string_literal(p, P3_STRING_LITERAL, heredoc_dedent(p, $2, p->heredoc_indent, &@$), 0, &@$);
                     /*% ripper: $:2 %*/
                         if (p->heredoc_indent > 0) {
                         /*% ripper: heredoc_dedent!($:$, INT2NUM(%{p->heredoc_indent})) %*/
@@ -4935,7 +4934,7 @@ string1		: tSTRING_BEG string_contents tSTRING_END
 
 xstring		: tXSTRING_BEG xstring_contents tSTRING_END
                     {
-                        $$ = new_string_literal(p, P3_XSTRING_LITERAL, heredoc_dedent(p, $2, p->heredoc_indent, &@$), P3_NONE, &@$);
+                        $$ = new_string_literal(p, P3_XSTRING_LITERAL, heredoc_dedent(p, $2, p->heredoc_indent, &@$), 0, &@$);
                     /*% ripper: $:2 %*/
                         if (p->heredoc_indent > 0) {
                         /*% ripper: heredoc_dedent!($:$, INT2NUM(%{p->heredoc_indent})) %*/
@@ -4947,7 +4946,7 @@ xstring		: tXSTRING_BEG xstring_contents tSTRING_END
 
 regexp		: tREGEXP_BEG regexp_contents tREGEXP_END
                     {
-                        $$ = new_string_literal(p, P3_REGEXP_LITERAL, $2, p3_number($3), &@$);
+                        $$ = new_string_literal(p, P3_REGEXP_LITERAL, $2, $3, &@$);
                     /*% ripper: regexp_literal!($:2, $:3) %*/
                     }
                 ;
@@ -5143,7 +5142,7 @@ sym		: fname
 dsym		: tSYMBEG string_contents tSTRING_END
                     {
                         SET_LEX_STATE(EXPR_END);
-                        $$ = new_string_literal(p, P3_DYNA_SYMBOL, $2, P3_NONE, &@$);
+                        $$ = new_string_literal(p, P3_DYNA_SYMBOL, $2, 0, &@$);
                     /*% ripper: dyna_symbol!($:2) %*/
                     }
                 ;
@@ -5637,7 +5636,7 @@ assoc		: arg_value tASSOC arg_value
                     }
                 | tSTRING_BEG string_contents tLABEL_END arg_value
                     {
-                        $$ = new_assoc(p, p3_from_node(new_string_literal(p, P3_DYNA_SYMBOL, $2, P3_NONE, &@$)), $4, NULL, &@$);
+                        $$ = new_assoc(p, p3_from_node(new_string_literal(p, P3_DYNA_SYMBOL, $2, 0, &@$)), $4, NULL, &@$);
                     /*% ripper: assoc_new!(dyna_symbol!($:2), $:4) %*/
                     }
                 | tDSTAR arg_value
@@ -7499,6 +7498,23 @@ p3_dedent_physical(const pm_node_t *raw, void *opaque)
     return PM_VISIT_DESCEND;
 }
 
+static void
+heredoc_dedent_discard_empty_parts(struct parse3_data *q, pm_node_list_t *parts)
+{
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < parts->size; i++) {
+        pm_node_t *part = parts->nodes[i];
+        if (part->type == PM_STRING_NODE &&
+            !pm_string_length(&((pm_string_node_t *)part)->unescaped)) {
+            pm_location_t raw = ((pm_string_node_t *)part)->content_loc;
+            if (!memchr(RSTRING_PTR(q->source) + raw.start, '\\', raw.length))
+                continue;
+        }
+        parts->nodes[count++] = part;
+    }
+    parts->size = count;
+}
+
 static pm_node_t *
 heredoc_dedent(struct parser_params *p, pm_node_t *string, int indent, const YYLTYPE *location)
 {
@@ -7520,18 +7536,8 @@ heredoc_dedent(struct parser_params *p, pm_node_t *string, int indent, const YYL
             pm_node_list_t *parts = &((pm_interpolated_string_node_t *)root)->parts;
             if (parts->size > 1)
                 root->flags |= PM_INTERPOLATED_STRING_NODE_FLAGS_DEDENTED;
-            uint32_t count = 0;
-            for (uint32_t i = 0; i < parts->size; i++) {
-                pm_node_t *part = parts->nodes[i];
-                if (part->type == PM_STRING_NODE &&
-                    !pm_string_length(&((pm_string_node_t *)part)->unescaped)) {
-                    pm_location_t raw = ((pm_string_node_t *)part)->content_loc;
-                    if (!memchr(RSTRING_PTR(q->source) + raw.start, '\\', raw.length))
-                        continue;
-                }
-                parts->nodes[count++] = part;
-            }
-            parts->size = count;
+            else
+                heredoc_dedent_discard_empty_parts(q, parts);
         }
     }
     return string;
@@ -14344,8 +14350,16 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         for (size_t i = 0; i < length; i++) {
             if (bytes[i] >= 0x80) { ascii = false; break; }
         }
-        bool empty_dynamic = length == 0 && symbol->opening_loc.length &&
-            RSTRING_PTR(q->source)[symbol->opening_loc.start + symbol->opening_loc.length - 1] == '"';
+        bool empty_dynamic = false;
+        if (length == 0 && symbol->opening_loc.length) {
+            uint32_t opening_end = symbol->opening_loc.start + symbol->opening_loc.length;
+            pm_location_t closing = symbol->closing_loc;
+            const char *source = RSTRING_PTR(q->source);
+            if (closing.length == 2 && source[closing.start + 1] == ':')
+                empty_dynamic = opening_end == closing.start;
+            else
+                empty_dynamic = source[opening_end - 1] == '"';
+        }
         if (ascii && !empty_dynamic) {
             node->flags &= ~(PM_SYMBOL_FLAGS_FORCED_UTF8_ENCODING | PM_SYMBOL_FLAGS_FORCED_BINARY_ENCODING);
             node->flags |= PM_SYMBOL_FLAGS_FORCED_US_ASCII_ENCODING;
@@ -14448,8 +14462,12 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         bool heredoc =
             n->opening_loc.length >= 2 && memcmp(RSTRING_PTR(q->source) + n->opening_loc.start, "<<", 2) == 0;
         pm_visit_child_nodes(node, p3_finalize, opaque);
-        if (node->type == PM_INTERPOLATED_X_STRING_NODE && heredoc)
+        bool dedented = heredoc && (node->flags & PM_INTERPOLATED_STRING_NODE_FLAGS_DEDENTED);
+        if (node->type == PM_INTERPOLATED_X_STRING_NODE && heredoc) {
+            if (dedented)
+                heredoc_dedent_discard_empty_parts(q, &n->parts);
             return PM_VISIT_SKIP;
+        }
         bool literal = true;
         pm_node_flags_t flags = 0;
         if (q->ruby_parser->frozen_string_literal == 1)
@@ -14461,7 +14479,9 @@ p3_finalize(const pm_node_t *raw, void *opaque)
             if (part->type == PM_STRING_NODE) {
                 if (!(part->flags & PM_STRING_FLAGS_FROZEN))
                     literal = false;
-                part->flags = (part->flags | PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN);
+                part->flags |= PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN;
+                if (node->type == PM_INTERPOLATED_STRING_NODE)
+                    part->flags &= ~PM_STRING_FLAGS_MUTABLE;
             }
             else if (part->type == PM_INTERPOLATED_STRING_NODE) {
                 if (!(part->flags & PM_NODE_FLAG_STATIC_LITERAL)) {
@@ -14499,6 +14519,9 @@ p3_finalize(const pm_node_t *raw, void *opaque)
             node->flags |= flags;
             if (literal)
                 node->flags |= PM_NODE_FLAG_STATIC_LITERAL;
+            /* Dedented fragments still participate in computing the flags. */
+            if (dedented)
+                heredoc_dedent_discard_empty_parts(q, &n->parts);
         }
         return PM_VISIT_SKIP;
       }
@@ -15034,7 +15057,7 @@ string_append(struct parser_params *p, pm_node_t *string, pm_node_t *part_value,
 }
 
 static pm_node_t *
-new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, p3_value_t options_value, const YYLTYPE *location)
+new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, int options, const YYLTYPE *location)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
@@ -15096,9 +15119,8 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
         n->opening_loc = opening;
         n->closing_loc = closing;
         n->content_loc = content;
-        if ((kind == P3_DYNA_SYMBOL) && !pm_string_length(&value) && closing.length &&
-            RSTRING_PTR(q->source)[opening.start] != '%' &&
-            RSTRING_PTR(q->source)[closing.start + closing.length - 1] == ':')
+        if (kind == P3_DYNA_SYMBOL && !parts->parts.size &&
+            closing.length == 2 && RSTRING_PTR(q->source)[closing.start + 1] == ':')
             n->content_loc = (pm_location_t){0};
         n->unescaped = value;
         if (!(kind == P3_REGEXP_LITERAL))
@@ -15129,41 +15151,28 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
         result = &parts->base;
     }
     if (kind == P3_REGEXP_LITERAL) {
-        for (long i = 0; i < q->tokens.size; i++) {
-            p3_value_t token = p3_token_at(q, i);
-            p3_value_t kind = p3_number(token.token->kind);
-            if (p3_none_p(kind) || p3_number_get(kind) != tREGEXP_END)
-                continue;
-            pm_location_t end = p3_vloc(token);
-            if (end.start != closing.start)
-                continue;
-            for (long j = 1; j < p3_text_size(token); j++)
-                switch (p3_text_ptr(token)[j]) {
-                  case 'i':
-                    result->flags |= PM_REGULAR_EXPRESSION_FLAGS_IGNORE_CASE;
-                    break;
-                  case 'm':
-                    result->flags |= PM_REGULAR_EXPRESSION_FLAGS_MULTI_LINE;
-                    break;
-                  case 'x':
-                    result->flags |= PM_REGULAR_EXPRESSION_FLAGS_EXTENDED;
-                    break;
-                  case 'o':
-                    result->flags |= PM_REGULAR_EXPRESSION_FLAGS_ONCE;
-                    break;
-                  case 'n':
-                    result->flags |= PM_REGULAR_EXPRESSION_FLAGS_ASCII_8BIT;
-                    break;
-                  case 'u':
-                    result->flags |= PM_REGULAR_EXPRESSION_FLAGS_UTF_8;
-                    break;
-                  case 'e':
-                    result->flags |= PM_REGULAR_EXPRESSION_FLAGS_EUC_JP;
-                    break;
-                  case 's':
-                    result->flags |= PM_REGULAR_EXPRESSION_FLAGS_WINDOWS_31J;
-                    break;
-                }
+        if (options & RE_ONIG_OPTION_IGNORECASE)
+            result->flags |= PM_REGULAR_EXPRESSION_FLAGS_IGNORE_CASE;
+        if (options & RE_ONIG_OPTION_MULTILINE)
+            result->flags |= PM_REGULAR_EXPRESSION_FLAGS_MULTI_LINE;
+        if (options & RE_ONIG_OPTION_EXTEND)
+            result->flags |= PM_REGULAR_EXPRESSION_FLAGS_EXTENDED;
+        if (options & RE_OPTION_ONCE)
+            result->flags |= PM_REGULAR_EXPRESSION_FLAGS_ONCE;
+        /* The encoding index retains the last non-'n' suffix. */
+        switch (RE_OPTION_ENCODING_NONE(options) ? 'n' : RE_OPTION_ENCODING_IDX(options)) {
+          case 'n':
+            result->flags |= PM_REGULAR_EXPRESSION_FLAGS_ASCII_8BIT;
+            break;
+          case 'u':
+            result->flags |= PM_REGULAR_EXPRESSION_FLAGS_UTF_8;
+            break;
+          case 'e':
+            result->flags |= PM_REGULAR_EXPRESSION_FLAGS_EUC_JP;
+            break;
+          case 's':
+            result->flags |= PM_REGULAR_EXPRESSION_FLAGS_WINDOWS_31J;
+            break;
         }
     }
     else if (result->type == PM_STRING_NODE)
@@ -15202,6 +15211,9 @@ new_embexpr(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, c
     pm_location_t loc = p3_loc(q, location);
     pm_embedded_statements_node_t *n = NEW_PM_NODE(embedded_statements, EMBEDDED_STATEMENTS, loc);
     n->statements = p3_statements(q, p3_from_node(body));
+    if (n->statements && n->statements->body.size == 1) {
+        n->statements->body.nodes[0]->flags &= ~PM_NODE_FLAG_NEWLINE;
+    }
     n->opening_loc = p3_loc(q, opening);
     n->closing_loc = p3_loc(q, closing);
     return (pm_node_t *)n;
