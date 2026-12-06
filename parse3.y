@@ -10683,13 +10683,19 @@ logop(struct parser_params *p, ID id, pm_node_t *left, pm_node_t *right,
     }
 }
 
-static struct p3_sequence *
-ret_args(struct parser_params *p, struct p3_sequence *arguments)
+static void
+no_blockarg(struct parser_params *p, struct p3_sequence *arguments)
 {
     pm_node_t *last = p3_to_node(p3_sequence_at(p3_from_sequence(arguments), -1));
     if (last && last->type == PM_BLOCK_ARGUMENT_NODE) {
         compile_error(p, "block argument should not be given");
     }
+}
+
+static struct p3_sequence *
+ret_args(struct parser_params *p, struct p3_sequence *arguments)
+{
+    no_blockarg(p, arguments);
     return arguments;
 }
 
@@ -15395,14 +15401,12 @@ new_retry(struct parser_params *p, const YYLTYPE *location)
 static pm_node_t *
 new_yield(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword)
 {
+    no_blockarg(p, arguments);
+
     struct parse3_data *q = p->prism;
     pm_location_t loc = p3_loc(q, location);
     pm_yield_node_t *n = NEW_PM_NODE(yield, YIELD, loc);
     n->arguments = p3_args(q, p3_from_sequence(arguments));
-    if (n->arguments)
-        for (uint32_t i = 0; i < n->arguments->arguments.size; i++)
-            if (n->arguments->arguments.nodes[i]->type == PM_BLOCK_ARGUMENT_NODE)
-                yyerror1(location, "block argument should not be given");
     n->keyword_loc = p3_loc(q, keyword);
     p3_delimiters(q, p3_from_sequence(arguments), &n->lparen_loc, &n->rparen_loc);
     return (pm_node_t *)n;
