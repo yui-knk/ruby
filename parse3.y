@@ -240,6 +240,7 @@ static pm_node_t *new_vcall(struct parser_params *p, ID id, const YYLTYPE *locat
 static pm_node_t *p3_new_statements(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *p3_new_program(struct parser_params *p, pm_node_t *statements_value, const YYLTYPE *location);
 static struct p3_sequence *new_list(struct parser_params *p, const YYLTYPE *location);
+static struct p3_sequence *new_list_with_item(struct parser_params *p, pm_node_t *item);
 static pm_node_t *new_block_pass(struct parser_params *p, pm_node_t *expression, const YYLTYPE *operator, const YYLTYPE *location);
 static struct p3_sequence *args_add_block(struct parser_params *p, struct p3_sequence *arguments, pm_node_t *block, const YYLTYPE *location);
 static struct p3_sequence *arg_paren(struct parser_params *p, p3_value_t arguments, const YYLTYPE *location, const YYLTYPE *opening_loc, const YYLTYPE *closing_loc);
@@ -2146,7 +2147,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %rule mlhs_items(item) <list>
                 : item
                     {
-                        $$ = list_append(p, new_list(p, &@$), p3_semantic($1), &@$);
+                        $$ = new_list_with_item(p, $1);
                     /*% ripper: mlhs_add!(mlhs_new!, $:1) %*/
                     }
                 | mlhs_items(item) ',' item
@@ -2797,7 +2798,7 @@ mlhs_item	: mlhs_node
 
 mlhs_head	: mlhs_item ','
                     {
-                        $$ = list_append(p, new_list(p, &@$), p3_from_node($1), &@$);
+                        $$ = new_list_with_item(p, $1);
                     $$->trailing_comma = p3_loc(p->prism, &@2);
                     /*% ripper: mlhs_add!(mlhs_new!, $:1) %*/
                     }
@@ -3204,8 +3205,7 @@ aref_args	: none
                     }
                 | assocs trailer
                     {
-                        pm_node_t *hash = new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL);
-                        $$ = list_append(p, new_list(p, &@$), p3_from_node(hash), &@$);
+                        $$ = new_list_with_item(p, new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL));
                     /*% ripper: args_add!(args_new!, bare_assoc_hash!($:1)) %*/
                     }
                 ;
@@ -3262,20 +3262,19 @@ opt_call_args	: none
                     }
                 | assocs ','
                     {
-                        pm_node_t *hash = new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL);
-                        $$ = list_append(p, new_list(p, &@$), p3_from_node(hash), &@$);
+                        $$ = new_list_with_item(p, new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL));
                     /*% ripper: args_add!(args_new!, bare_assoc_hash!($:1)) %*/
                     }
                 ;
 
 call_args	: value_expr(command)
                     {
-                        $$ = list_append(p, new_list(p, &@$), p3_from_node($1), &@$);
+                        $$ = new_list_with_item(p, $1);
                     /*% ripper: args_add!(args_new!, $:1) %*/
                     }
                 | def_endless_method(endless_command)
                     {
-                        $$ = list_append(p, new_list(p, &@$), p3_from_node($1), &@$);
+                        $$ = new_list_with_item(p, $1);
                     /*% ripper: args_add!(args_new!, $:1) %*/
                     }
                 | args opt_block_arg
@@ -3285,8 +3284,7 @@ call_args	: value_expr(command)
                     }
                 | assocs opt_block_arg
                     {
-                        pm_node_t *hash = new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL);
-                        $$ = list_append(p, new_list(p, &@$), p3_from_node(hash), &@$);
+                        $$ = new_list_with_item(p, new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL));
                         $$ = args_add_block(p, $$, $2, &@$);
                     /*% ripper: args_add_block!(args_add!(args_new!, bare_assoc_hash!($:1)), $:2) %*/
                     }
@@ -3369,12 +3367,12 @@ opt_block_arg	: ',' block_arg
 /* value */
 args		: arg_value
                     {
-                        $$ = list_append(p, new_list(p, &@$), p3_from_node($arg_value), &@$);
+                        $$ = new_list_with_item(p, $arg_value);
                     /*% ripper: args_add!(args_new!, $:arg_value) %*/
                     }
                 | arg_splat
                     {
-                        $$ = list_append(p, new_list(p, &@$), p3_from_node($arg_splat), &@$);
+                        $$ = new_list_with_item(p, $arg_splat);
                     /*% ripper: args_add_star!(args_new!, $:arg_splat) %*/
                     }
                 | args[non_last_args] ',' arg_value
@@ -3975,12 +3973,12 @@ f_margs		: mlhs_items(f_marg)
                     }
                 | f_rest_marg
                     {
-                        $$ = list_append(p, new_list(p, &@$), p3_from_node($1), &@$);
+                        $$ = new_list_with_item(p, $1);
                     /*% ripper: mlhs_add_star!(mlhs_new!, $:1) %*/
                     }
                 | f_rest_marg ',' mlhs_items(f_marg)
                     {
-                        $$ = mlhs_add_post(p, list_append(p, new_list(p, &@$), p3_from_node($1), &@$), $3, &@$);
+                        $$ = mlhs_add_post(p, new_list_with_item(p, $1), $3, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!(mlhs_new!, $:1), $:3) %*/
                     }
                 ;
@@ -14548,6 +14546,12 @@ new_list(struct parser_params *p, const YYLTYPE *location)
     p3_value_t list = p3_values(p, 0);
     list.sequence->nodes_only = true;
     return p3_to_sequence(list);
+}
+
+static struct p3_sequence *
+new_list_with_item(struct parser_params *p, pm_node_t *item)
+{
+    return p3_to_sequence(p3_values(p, 1, p3_from_node(item)));
 }
 
 static pm_node_t *
