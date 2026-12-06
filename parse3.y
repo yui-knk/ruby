@@ -10338,12 +10338,20 @@ node_assign(struct parser_params *p, p3_value_t lhs, p3_value_t rhs, enum rb_par
 static void
 void_expr(struct parser_params *p, pm_node_t *node)
 {
-    if (!RTEST(ruby_verbose) || !node) return;
-    const char *useless = NULL;
+    const char *useless = 0;
+
+    if (!RTEST(ruby_verbose)) return;
+
+    if (!node) return;
     switch (node->type) {
-      case PM_PARENTHESES_NODE:
-        void_expr(p, ((pm_parentheses_node_t *)node)->body);
+      case PM_PARENTHESES_NODE: {
+        pm_node_t *body = ((pm_parentheses_node_t *)node)->body;
+        /* parse.y does not warn for a parenthesized NODE_BLOCK. */
+        if (body && body->type == PM_STATEMENTS_NODE && ((pm_statements_node_t *)body)->body.size > 1)
+            return;
+        void_expr(p, body);
         return;
+      }
       case PM_STATEMENTS_NODE: {
         pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
         if (body->size) void_expr(p, body->nodes[body->size - 1]);
@@ -10353,6 +10361,23 @@ void_expr(struct parser_params *p, pm_node_t *node)
         if (!((pm_begin_node_t *)node)->rescue_clause && !((pm_begin_node_t *)node)->ensure_clause)
             void_expr(p, (pm_node_t *)((pm_begin_node_t *)node)->statements);
         return;
+      case PM_CALL_NODE: {
+        pm_call_node_t *call = (pm_call_node_t *)node;
+        if (!call->receiver || call->call_operator_loc.length || call->opening_loc.length) break;
+        const pm_constant_t *name = pm_parser_constant_at(p->prism->parser, pm_constant_id_index(call->name));
+        static const char *operators[] = {
+            "+", "-", "*", "/", "%", "**", "+@", "-@", "|", "^", "&", "<=>", ">", ">=", "<", "<=", "==", "!="
+        };
+        for (size_t i = 0; i < numberof(operators); i++) {
+            if (strlen(operators[i]) == pm_constant_length(name) &&
+                memcmp(operators[i], pm_constant_start(name), pm_constant_length(name)) == 0) {
+                useless = operators[i];
+                break;
+            }
+        }
+        break;
+      }
+
       case PM_LOCAL_VARIABLE_READ_NODE:
       case PM_IT_LOCAL_VARIABLE_READ_NODE:
       case PM_GLOBAL_VARIABLE_READ_NODE:
@@ -10362,8 +10387,9 @@ void_expr(struct parser_params *p, pm_node_t *node)
       case PM_BACK_REFERENCE_READ_NODE:
         useless = "a variable";
         break;
-      case PM_CONSTANT_READ_NODE: useless = "a constant"; break;
-      case PM_CONSTANT_PATH_NODE: useless = "::"; break;
+      case PM_CONSTANT_READ_NODE:
+        useless = "a constant";
+        break;
       case PM_SYMBOL_NODE:
       case PM_INTERPOLATED_SYMBOL_NODE:
       case PM_SOURCE_LINE_NODE:
@@ -10379,30 +10405,32 @@ void_expr(struct parser_params *p, pm_node_t *node)
       case PM_INTERPOLATED_REGULAR_EXPRESSION_NODE:
         useless = "a literal";
         break;
-      case PM_RANGE_NODE: useless = node->flags & PM_RANGE_FLAGS_EXCLUDE_END ? "..." : ".."; break;
-      case PM_SELF_NODE: useless = "self"; break;
-      case PM_NIL_NODE: useless = "nil"; break;
-      case PM_TRUE_NODE: useless = "true"; break;
-      case PM_FALSE_NODE: useless = "false"; break;
-      case PM_DEFINED_NODE: useless = "defined?"; break;
-      case PM_CALL_NODE: {
-        pm_call_node_t *call = (pm_call_node_t *)node;
-        if (!call->receiver || call->call_operator_loc.length || call->opening_loc.length) break;
-        const pm_constant_t *name = pm_parser_constant_at(p->prism->parser, pm_constant_id_index(call->name));
-        static const char *operators[] = {"+", "-", "*", "/", "%", "**", "+@", "-@", "|", "^", "&", "<=>", ">", ">=", "<", "<=", "==", "!="};
-        for (size_t i = 0; i < numberof(operators); i++) {
-            if (strlen(operators[i]) == pm_constant_length(name) &&
-                memcmp(operators[i], pm_constant_start(name), pm_constant_length(name)) == 0) {
-                useless = operators[i];
-                break;
-            }
-        }
+      case PM_CONSTANT_PATH_NODE:
+        useless = "::";
         break;
-      }
-      default: break;
+      case PM_RANGE_NODE:
+        useless = node->flags & PM_RANGE_FLAGS_EXCLUDE_END ? "..." : "..";
+        break;
+      case PM_SELF_NODE:
+        useless = "self";
+        break;
+      case PM_NIL_NODE:
+        useless = "nil";
+        break;
+      case PM_TRUE_NODE:
+        useless = "true";
+        break;
+      case PM_FALSE_NODE:
+        useless = "false";
+        break;
+      case PM_DEFINED_NODE:
+        useless = "defined?";
+        break;
     }
-    if (useless)
+
+    if (useless) {
         rb_warn1L(parse3_node_line(p, node), "possibly useless use of %s in void context", WARN_S(useless));
+    }
 }
 
 /* warns useless use of block and returns the last statement node */
