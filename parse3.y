@@ -5613,11 +5613,15 @@ trailer		: '\n'?
 
 term		: ';'
                     {
-                        p->ctxt.has_trailing_semicolon = 1;
+                        token_flush(p);
+                        if (p->ctxt.in_defined) {
+                            p->ctxt.has_trailing_semicolon = 1;
+                        }
                         $<num>$ = 1;
                     }
                 | '\n'
                     {
+                        token_flush(p);
                         $<num>$ = 0;
                     }
                 ;
