@@ -94,6 +94,7 @@
  * tokens. Nodes, tokens and construction lists belong to one pm_arena_t. Ripper keeps
  * its callback VALUEs separately and releases the arena after each parse. */
 static const YYLTYPE NULL_LOC = {0};
+#define THEN_LOC(token, loc) ((token) == keyword_then ? (loc) : &NULL_LOC)
 
 struct parse3_data;
 struct def_head;
@@ -1975,7 +1976,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <ctxt> lex_ctxt begin_defined k_class k_module k_END k_rescue k_ensure after_rescue
 %type <ctxt> p_in_kwarg p_alt_begin
 %type <tbl>  p_lparen p_lbracket p_pktbl p_pvtbl
-%type <num>  max_numparam term terms
+%type <num>  max_numparam term terms then
 %type <id>   it_id
 %token END_OF_INPUT 0	"end-of-input"
 %token <id> '.'
@@ -3608,7 +3609,7 @@ primary		: inline_primary
               k_end[k_end]
                 {
                     p3_conditional_end($tail, p3_loc(p->prism, &@k_end));
-                    $$ = new_if(p, P3_IF, $cond, $body, $tail, &@$, &@kw, &@then, &@k_end);
+                    $$ = new_if(p, P3_IF, $cond, $body, $tail, &@$, &@kw, THEN_LOC($then, &@then), &@k_end);
                 /*% ripper: if!($:cond, $:body, $:tail) %*/
                 }
             | k_unless[kw] expr_value[cond] then[then]
@@ -3617,7 +3618,7 @@ primary		: inline_primary
               k_end[k_end]
                 {
                     p3_conditional_end($tail, p3_loc(p->prism, &@k_end));
-                    $$ = new_unless(p, P3_UNLESS, $cond, $body, $tail, &@$, &@kw, &@then, &@k_end);
+                    $$ = new_unless(p, P3_UNLESS, $cond, $body, $tail, &@$, &@kw, THEN_LOC($then, &@then), &@k_end);
                 /*% ripper: unless!($:cond, $:body, $:tail) %*/
                 }
             | k_while[kw] expr_value_do[cond]
@@ -3959,9 +3960,9 @@ k_yield 	: keyword_yield
                     }
                 ;
 
-then		: term { @$ = NULL_LOC; }
-                | keyword_then
-                | term keyword_then { @$ = @2; }
+then		: term
+                | keyword_then { $$ = keyword_then; }
+                | term keyword_then { $$ = keyword_then; @$ = @2; }
                 ;
 
 do		: term
@@ -3973,7 +3974,7 @@ if_tail		: opt_else
                   compstmt(stmts)
                   if_tail
                     {
-                        $$ = new_if(p, P3_ELSIF, $2, $4, $5, &@$, &@1, &@3, NULL);
+                        $$ = new_if(p, P3_ELSIF, $2, $4, $5, &@$, &@1, THEN_LOC($3, &@3), NULL);
                     /*% ripper: elsif!($:2, $:4, $:5) %*/
                     }
                 ;
@@ -4369,7 +4370,7 @@ case_body	: k_when case_args then
                   compstmt(stmts)
                   cases
                     {
-                        $$ = new_case_branch(p, P3_WHEN, p3_from_sequence($2), $4, $5, &@$, &@1, &@3);
+                        $$ = new_case_branch(p, P3_WHEN, p3_from_sequence($2), $4, $5, &@$, &@1, THEN_LOC($3, &@3));
                     /*% ripper: when!($:2, $:4, $:5) %*/
                     }
                 ;
@@ -4412,7 +4413,7 @@ p_case_body	: keyword_in
                   compstmt(stmts)
                   p_cases[cases]
                     {
-                        $$ = new_case_branch(p, P3_IN, p3_from_node($expr), $compstmt, $cases, &@$, &@keyword_in, &@then);
+                        $$ = new_case_branch(p, P3_IN, p3_from_node($expr), $compstmt, $cases, &@$, &@keyword_in, THEN_LOC($then, &@then));
                     /*% ripper: in!($:expr, $:compstmt, $:cases) %*/
                     }
                 ;
@@ -4864,7 +4865,7 @@ opt_rescue	: k_rescue exc_list exc_var then
                             operator_loc.end_pos = operator_loc.beg_pos;
                             operator_loc.end_pos.column = operator_loc.beg_pos.column + 2;
                         }
-                        $$ = new_resbody(p, $2, $3, $5, $6, &@$, &@1, &operator_loc, &@4);
+                        $$ = new_resbody(p, $2, $3, $5, $6, &@$, &@1, &operator_loc, THEN_LOC($4, &@4));
                     /*% ripper: rescue!($:2, $:3, $:5, $:6) %*/
                     }
                 | none
