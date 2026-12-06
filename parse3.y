@@ -10507,7 +10507,7 @@ is_static_content(const pm_node_t *node)
     return 1;
 }
 
-static void
+static int
 assign_in_cond(struct parser_params *p, pm_node_t *node)
 {
     pm_node_t *assigned;
@@ -10534,11 +10534,12 @@ assign_in_cond(struct parser_params *p, pm_node_t *node)
         assigned = ((pm_constant_path_write_node_t *)node)->value;
         break;
       default:
-        return;
+        return 0;
     }
     if (assigned && is_static_content(assigned)) {
         rb_warn0L(parse3_node_line(p, assigned), "found '= literal' in conditional, should be ==");
     }
+    return 1;
 }
 
 #define SWITCH_BY_COND_TYPE(t, w, arg) do { \
