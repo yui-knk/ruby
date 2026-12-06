@@ -11680,7 +11680,9 @@ parser_initialize(struct parser_params *p)
     p->delayed.token = NULL;
     p->frozen_string_literal = -1; /* not specified */
     rb_source_hash_init(&p->source_hash);
-#ifdef RIPPER
+#ifndef RIPPER
+    /* Native parse data is set up by rb_parse3_parse and parse3_parse_body. */
+#else
     p->result = Qnil;
     p->parsing_thread = Qnil;
     p->s_value = Qnil;
