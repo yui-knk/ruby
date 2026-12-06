@@ -1079,6 +1079,7 @@ static pm_parameters_node_t *new_args_tail(struct parser_params *p, struct p3_se
 static pm_node_t *new_kw_arg(struct parser_params *p, ID name, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *name_location);
 static void check_literal_when(struct parser_params *p, pm_node_t *arg, const YYLTYPE *loc);
 
+static struct p3_sequence *ret_args(struct parser_params *p, struct p3_sequence *arguments);
 static pm_node_t *negate_lit(struct parser_params *p, pm_node_t *node, const YYLTYPE *loc);
 
 static pm_node_t *gettable(struct parser_params *p, ID id, const YYLTYPE *location);
@@ -2756,19 +2757,19 @@ command		: fcall command_args       %prec tLOWEST
                 | k_return_arg call_args
                     {
                         CMDARG_POP();
-                        $$ = new_return(p, $2, &@$, &@1);
+                        $$ = new_return(p, ret_args(p, $2), &@$, &@1);
                     /*% ripper: return!($:2) %*/
                     }
                 | k_break_arg call_args
                     {
                         CMDARG_POP();
-                        $$ = new_break(p, $2, &@$, &@1);
+                        $$ = new_break(p, ret_args(p, $2), &@$, &@1);
                     /*% ripper: break!($:2) %*/
                     }
                 | k_next_arg call_args
                     {
                         CMDARG_POP();
-                        $$ = new_next(p, $2, &@$, &@1);
+                        $$ = new_next(p, ret_args(p, $2), &@$, &@1);
                     /*% ripper: next!($:2) %*/
                     }
                 ;
@@ -10680,6 +10681,16 @@ logop(struct parser_params *p, ID id, pm_node_t *left, pm_node_t *right,
         op->operator_loc = p3_loc(q, op_loc);
         return &op->base;
     }
+}
+
+static struct p3_sequence *
+ret_args(struct parser_params *p, struct p3_sequence *arguments)
+{
+    pm_node_t *last = p3_to_node(p3_sequence_at(p3_from_sequence(arguments), -1));
+    if (last && last->type == PM_BLOCK_ARGUMENT_NODE) {
+        compile_error(p, "block argument should not be given");
+    }
+    return arguments;
 }
 
 static pm_node_t *
