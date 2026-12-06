@@ -210,7 +210,8 @@ static pm_constant_id_t p3_text_name(struct parse3_data *q, p3_value_t value);
 static pm_node_list_t p3_list(struct parse3_data *q, p3_value_t value);
 static pm_statements_node_t *p3_statements(struct parse3_data *q, p3_value_t value);
 static pm_arguments_node_t *p3_args(struct parse3_data *q, p3_value_t value);
-static pm_node_t *p3_read(struct parser_params *p, ID id, bool target, bool variable_call, pm_location_t loc);
+static pm_node_t *p3_read(struct parser_params *p, ID id, bool variable_call, pm_location_t loc);
+static pm_node_t *p3_reference(struct parser_params *p, ID id, int type, bool target, bool variable_call, pm_location_t loc);
 static pm_node_t *p3_multi_target(struct parse3_data *q, p3_value_t values, pm_location_t loc);
 static pm_node_t *p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location_t loc, pm_location_t op);
 static pm_call_node_t *p3_call(struct parse3_data *q, pm_node_t *receiver, ID name, p3_value_t args, pm_location_t loc);
@@ -9906,7 +9907,7 @@ past_dvar_p(struct parser_params *p, ID id)
 static pm_node_t *
 gettable(struct parser_params *p, ID id, const YYLTYPE *location)
 {
-    return p3_read(p, id, false, false, p3_loc(p->prism, location));
+    return p3_read(p, id, false, p3_loc(p->prism, location));
 }
 
 static pm_node_t *
@@ -10190,34 +10191,56 @@ parse3_printf(struct parser_params *p, const char *fmt, ...)
     }
 }
 
+static int
+assignable0(struct parser_params *p, ID id, const char **err)
+{
+    if (!id) return -1;
+    switch (id) {
+      case keyword_self:
+        *err = "Can't change the value of self";
+        return -1;
+      case keyword_nil:
+        *err = "Can't assign to nil";
+        return -1;
+      case keyword_true:
+        *err = "Can't assign to true";
+        return -1;
+      case keyword_false:
+        *err = "Can't assign to false";
+        return -1;
+      case keyword__FILE__:
+        *err = "Can't assign to __FILE__";
+        return -1;
+      case keyword__LINE__:
+        *err = "Can't assign to __LINE__";
+        return -1;
+      case keyword__ENCODING__:
+        *err = "Can't assign to __ENCODING__";
+        return -1;
+    }
+    int type = id_type(id);
+    if (type == ID_CONST && p->ctxt.in_def) {
+        *err = "dynamic constant assignment";
+        return -1;
+    }
+    return type;
+}
+
 static pm_node_t *
 assignable(struct parser_params *p, ID id, const YYLTYPE *location)
 {
     const char *err = 0;
-    if (id) {
-        switch (id) {
-          case keyword_self: err = "Can't change the value of self"; break;
-          case keyword_nil: err = "Can't assign to nil"; break;
-          case keyword_true: err = "Can't assign to true"; break;
-          case keyword_false: err = "Can't assign to false"; break;
-          case keyword__FILE__: err = "Can't assign to __FILE__"; break;
-          case keyword__LINE__: err = "Can't assign to __LINE__"; break;
-          case keyword__ENCODING__: err = "Can't assign to __ENCODING__"; break;
-          default:
-            if (is_const_id(id) && p->ctxt.in_def) err = "dynamic constant assignment";
-            break;
-        }
-    }
-    if (err) {
+    int type = assignable0(p, id, &err);
+    if (!id) return 0;
+    if (!err) return p3_reference(p, id, type, true, false, p3_loc(p->prism, location));
+
 #ifndef RIPPER
-        yyerror1(location, err);
+    yyerror1(location, err);
 #else
-        set_value(assign_error(p, err, p->s_lvalue));
+    set_value(assign_error(p, err, p->s_lvalue));
 #endif
-        struct parse3_data *q = p->prism;
-        return (pm_node_t *)(NEW_PM_NODE(error_recovery, ERROR_RECOVERY, p3_loc(q, location)));
-    }
-    return p3_read(p, id, true, false, p3_loc(p->prism, location));
+    struct parse3_data *q = p->prism;
+    return (pm_node_t *)(NEW_PM_NODE(error_recovery, ERROR_RECOVERY, p3_loc(q, location)));
 }
 
 static int
@@ -12464,7 +12487,7 @@ p3_args(struct parse3_data *q, p3_value_t value)
 }
 
 static pm_node_t *
-p3_read(struct parser_params *p, ID id, bool target, bool variable_call, pm_location_t loc)
+p3_read(struct parser_params *p, ID id, bool variable_call, pm_location_t loc)
 {
     struct parse3_data *q = p->prism;
     if (!id) return NULL;
@@ -12489,8 +12512,15 @@ p3_read(struct parser_params *p, ID id, bool target, bool variable_call, pm_loca
         return &node->base;
     }
     }
+    return p3_reference(p, id, id_type(id), false, variable_call, loc);
+}
+
+static pm_node_t *
+p3_reference(struct parser_params *p, ID id, int type, bool target, bool variable_call, pm_location_t loc)
+{
+    struct parse3_data *q = p->prism;
     pm_constant_id_t name = p3_name(q, id);
-    if (is_local_id(id)) {
+    if (type == ID_LOCAL) {
         if (target && NUMPARAM_ID_P(id)) {
             if (dyna_in_block(p) && dvar_curr(p, id))
                 compile_error(p, "Can't assign to numbered parameter _%d", NUMPARAM_ID_TO_IDX(id));
@@ -12506,14 +12536,14 @@ p3_read(struct parser_params *p, ID id, bool target, bool variable_call, pm_loca
             if (used) *used |= LVAR_USED;
         }
     }
-    if (variable_call && (is_local_id(id) || is_internal_id(id)) && !lvar_defined(p, id)) {
+    if (variable_call && (type == ID_LOCAL || type == ID_INTERNAL) && !lvar_defined(p, id)) {
         pm_call_node_t *call = NEW_PM_NODE(call, CALL, loc);
         call->name = name;
         call->message_loc = loc;
         call->base.flags = PM_CALL_NODE_FLAGS_VARIABLE_CALL | PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
         return &call->base;
     }
-    switch (id_type(id)) {
+    switch (type) {
 #define P3_READ_CASE(type_id, type, upper)                                                       \
     case type_id: {                                                                              \
         if (target) {                                                                            \
@@ -14472,7 +14502,7 @@ new_pinned_variable(struct parser_params *p, ID id, const YYLTYPE *location,
 {
     struct parse3_data *q = p->prism;
     pm_pinned_variable_node_t *node = NEW_PM_NODE(pinned_variable, PINNED_VARIABLE, p3_loc(q, location));
-    node->variable = p3_read(p, id, false, true, p3_loc(q, name_location));
+    node->variable = p3_read(p, id, true, p3_loc(q, name_location));
     node->operator_loc = p3_loc(q, operator);
     return &node->base;
 }
@@ -14480,7 +14510,7 @@ new_pinned_variable(struct parser_params *p, ID id, const YYLTYPE *location,
 static pm_node_t *
 new_vcall(struct parser_params *p, ID id, const YYLTYPE *location)
 {
-    return p3_read(p, id, false, true, p3_loc(p->prism, location));
+    return p3_read(p, id, true, p3_loc(p->prism, location));
 }
 
 static pm_node_t *
@@ -14600,7 +14630,7 @@ new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *p
     bool path = (kind == P3_TOP_CONST_REF) || (kind == P3_TOP_CONST_FIELD) || (kind == P3_CONST_PATH_REF) || (kind == P3_CONST_PATH_FIELD);
     bool target = (kind == P3_TOP_CONST_FIELD) || (kind == P3_CONST_PATH_FIELD);
     if (!path)
-        return p3_read(p, name, false, false, p3_loc(q, name_location));
+        return p3_read(p, name, false, p3_loc(q, name_location));
     pm_constant_path_node_t *n = NEW_PM_NODE(constant_path, CONSTANT_PATH, loc);
     n->parent = parent;
     n->name = p3_name(q, name);
@@ -14782,7 +14812,7 @@ new_assoc(struct parser_params *p, p3_value_t key_value, pm_node_t *value_value,
         ID id = rb_intern3((const char *)pm_string_source(&key->unescaped),
                            pm_string_length(&key->unescaped), p->enc);
         pm_implicit_node_t *implicit = NEW_PM_NODE(implicit, IMPLICIT, key->base.location);
-        implicit->value = p3_read(p, id, false, true, key->content_loc);
+        implicit->value = p3_read(p, id, true, key->content_loc);
         if (implicit->value)
             implicit->value->location = key->base.location;
         n->value = &implicit->base;
