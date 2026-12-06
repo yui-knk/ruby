@@ -10673,10 +10673,10 @@ static const pm_string_t *
 parse3_literal_string(const pm_node_t *node)
 {
     switch (node->type) {
-      case PM_SOURCE_FILE_NODE: return &((const pm_source_file_node_t *)node)->filepath;
       case PM_STRING_NODE: return &((const pm_string_node_t *)node)->unescaped;
       case PM_SYMBOL_NODE: return &((const pm_symbol_node_t *)node)->unescaped;
       case PM_REGULAR_EXPRESSION_NODE: return &((const pm_regular_expression_node_t *)node)->unescaped;
+      case PM_SOURCE_FILE_NODE: return &((const pm_source_file_node_t *)node)->filepath;
       default: return NULL;
     }
 }
@@ -10788,10 +10788,6 @@ parse3_literal_hash_node(struct parser_params *p, const pm_node_t *node)
         return st_hash(pm_string_source(string), pm_string_length(string), type);
     }
     switch (node->type) {
-      case PM_SOURCE_LINE_NODE: {
-        pm_integer_t integer = pm_integer_uint64(parse3_node_line(p, node));
-        return parse3_integer_hash(&integer);
-      }
       case PM_INTEGER_NODE:
         return parse3_integer_hash(&((const pm_integer_node_t *)node)->value);
       case PM_FLOAT_NODE: {
@@ -10806,6 +10802,10 @@ parse3_literal_hash_node(struct parser_params *p, const pm_node_t *node)
       }
       case PM_IMAGINARY_NODE:
         return parse3_literal_hash_node(p, ((const pm_imaginary_node_t *)node)->numeric);
+      case PM_SOURCE_LINE_NODE: {
+        pm_integer_t integer = pm_integer_uint64(parse3_node_line(p, node));
+        return parse3_integer_hash(&integer);
+      }
       case PM_SOURCE_ENCODING_NODE:
         return PM_SOURCE_ENCODING_NODE;
       default:
@@ -11012,39 +11012,28 @@ new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_nod
     pm_constant_id_t binary = p3_name(q, operator_value);
     pm_node_t *value = rhs;
     switch (target->type) {
-      case PM_LOCAL_VARIABLE_TARGET_NODE: {
-        pm_constant_id_t name = ((pm_local_variable_target_node_t *)target)->name;
-        const pm_constant_t *constant = pm_parser_constant_at(q->parser, pm_constant_id_index(name));
-        ID id = rb_intern3((const char *)pm_constant_start(constant), pm_constant_length(constant), p->enc);
-        ID *used = NULL;
-        if (dyna_in_block(p)) dvar_defined_ref(p, id, &used);
-        else local_id_ref(p, id, &used);
-        if (used) *used |= LVAR_USED;
+      case PM_CONSTANT_TARGET_NODE: {
+        pm_constant_id_t name = ((pm_constant_target_node_t *)target)->name;
         if (conjunction) {
-            pm_local_variable_and_write_node_t *n =
-                NEW_PM_NODE(local_variable_and_write, LOCAL_VARIABLE_AND_WRITE, loc);
+            pm_constant_and_write_node_t *n = NEW_PM_NODE(constant_and_write, CONSTANT_AND_WRITE, loc);
             n->name = name;
-            n->depth = ((pm_local_variable_target_node_t *)target)->depth;
             n->name_loc = target->location;
             n->value = value;
             n->operator_loc = op_loc;
             return p3_shareable(p, (pm_node_t *)n, shareability);
         }
         if (disjunction) {
-            pm_local_variable_or_write_node_t *n =
-                NEW_PM_NODE(local_variable_or_write, LOCAL_VARIABLE_OR_WRITE, loc);
+            pm_constant_or_write_node_t *n = NEW_PM_NODE(constant_or_write, CONSTANT_OR_WRITE, loc);
             n->name = name;
-            n->depth = ((pm_local_variable_target_node_t *)target)->depth;
             n->name_loc = target->location;
             n->value = value;
             n->operator_loc = op_loc;
             return p3_shareable(p, (pm_node_t *)n, shareability);
         }
         {
-            pm_local_variable_operator_write_node_t *n =
-                NEW_PM_NODE(local_variable_operator_write, LOCAL_VARIABLE_OPERATOR_WRITE, loc);
+            pm_constant_operator_write_node_t *n =
+                NEW_PM_NODE(constant_operator_write, CONSTANT_OPERATOR_WRITE, loc);
             n->name = name;
-            n->depth = ((pm_local_variable_target_node_t *)target)->depth;
             n->name_loc = target->location;
             n->value = value;
             n->binary_operator = binary;
@@ -11114,6 +11103,46 @@ new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_nod
             return p3_shareable(p, (pm_node_t *)n, shareability);
         }
       }
+      case PM_LOCAL_VARIABLE_TARGET_NODE: {
+        pm_constant_id_t name = ((pm_local_variable_target_node_t *)target)->name;
+        const pm_constant_t *constant = pm_parser_constant_at(q->parser, pm_constant_id_index(name));
+        ID id = rb_intern3((const char *)pm_constant_start(constant), pm_constant_length(constant), p->enc);
+        ID *used = NULL;
+        if (dyna_in_block(p)) dvar_defined_ref(p, id, &used);
+        else local_id_ref(p, id, &used);
+        if (used) *used |= LVAR_USED;
+        if (conjunction) {
+            pm_local_variable_and_write_node_t *n =
+                NEW_PM_NODE(local_variable_and_write, LOCAL_VARIABLE_AND_WRITE, loc);
+            n->name = name;
+            n->depth = ((pm_local_variable_target_node_t *)target)->depth;
+            n->name_loc = target->location;
+            n->value = value;
+            n->operator_loc = op_loc;
+            return p3_shareable(p, (pm_node_t *)n, shareability);
+        }
+        if (disjunction) {
+            pm_local_variable_or_write_node_t *n =
+                NEW_PM_NODE(local_variable_or_write, LOCAL_VARIABLE_OR_WRITE, loc);
+            n->name = name;
+            n->depth = ((pm_local_variable_target_node_t *)target)->depth;
+            n->name_loc = target->location;
+            n->value = value;
+            n->operator_loc = op_loc;
+            return p3_shareable(p, (pm_node_t *)n, shareability);
+        }
+        {
+            pm_local_variable_operator_write_node_t *n =
+                NEW_PM_NODE(local_variable_operator_write, LOCAL_VARIABLE_OPERATOR_WRITE, loc);
+            n->name = name;
+            n->depth = ((pm_local_variable_target_node_t *)target)->depth;
+            n->name_loc = target->location;
+            n->value = value;
+            n->binary_operator = binary;
+            n->binary_operator_loc = op_loc;
+            return p3_shareable(p, (pm_node_t *)n, shareability);
+        }
+      }
       case PM_CLASS_VARIABLE_TARGET_NODE: {
         pm_constant_id_t name = ((pm_class_variable_target_node_t *)target)->name;
         if (conjunction) {
@@ -11145,61 +11174,40 @@ new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_nod
             return p3_shareable(p, (pm_node_t *)n, shareability);
         }
       }
-      case PM_CONSTANT_TARGET_NODE: {
-        pm_constant_id_t name = ((pm_constant_target_node_t *)target)->name;
+      case PM_INDEX_TARGET_NODE: {
+        pm_index_target_node_t *t = (pm_index_target_node_t *)target;
         if (conjunction) {
-            pm_constant_and_write_node_t *n = NEW_PM_NODE(constant_and_write, CONSTANT_AND_WRITE, loc);
-            n->name = name;
-            n->name_loc = target->location;
+            pm_index_and_write_node_t *n = NEW_PM_NODE(index_and_write, INDEX_AND_WRITE, loc);
+            n->receiver = t->receiver;
+            n->base.flags |= t->base.flags & (PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY | PM_CALL_NODE_FLAGS_SAFE_NAVIGATION);
+            n->opening_loc = t->opening_loc;
+            n->closing_loc = t->closing_loc;
+            n->arguments = t->arguments;
+            n->block = t->block;
             n->value = value;
             n->operator_loc = op_loc;
             return p3_shareable(p, (pm_node_t *)n, shareability);
         }
         if (disjunction) {
-            pm_constant_or_write_node_t *n = NEW_PM_NODE(constant_or_write, CONSTANT_OR_WRITE, loc);
-            n->name = name;
-            n->name_loc = target->location;
+            pm_index_or_write_node_t *n = NEW_PM_NODE(index_or_write, INDEX_OR_WRITE, loc);
+            n->receiver = t->receiver;
+            n->base.flags |= t->base.flags & (PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY | PM_CALL_NODE_FLAGS_SAFE_NAVIGATION);
+            n->opening_loc = t->opening_loc;
+            n->closing_loc = t->closing_loc;
+            n->arguments = t->arguments;
+            n->block = t->block;
             n->value = value;
             n->operator_loc = op_loc;
             return p3_shareable(p, (pm_node_t *)n, shareability);
         }
         {
-            pm_constant_operator_write_node_t *n =
-                NEW_PM_NODE(constant_operator_write, CONSTANT_OPERATOR_WRITE, loc);
-            n->name = name;
-            n->name_loc = target->location;
-            n->value = value;
-            n->binary_operator = binary;
-            n->binary_operator_loc = op_loc;
-            return p3_shareable(p, (pm_node_t *)n, shareability);
-        }
-      }
-      case PM_CONSTANT_PATH_TARGET_NODE: {
-        pm_constant_path_target_node_t *t = (pm_constant_path_target_node_t *)target;
-        pm_constant_path_node_t *path = NEW_PM_NODE(constant_path, CONSTANT_PATH, target->location);
-        path->parent = t->parent;
-        path->name = t->name;
-        path->name_loc = t->name_loc;
-        path->delimiter_loc = t->delimiter_loc;
-        if (conjunction) {
-            pm_constant_path_and_write_node_t *n =
-                NEW_PM_NODE(constant_path_and_write, CONSTANT_PATH_AND_WRITE, loc);
-            n->target = path;
-            n->value = value;
-            n->operator_loc = op_loc;
-            return p3_shareable(p, (pm_node_t *)n, shareability);
-        }
-        if (disjunction) {
-            pm_constant_path_or_write_node_t *n = NEW_PM_NODE(constant_path_or_write, CONSTANT_PATH_OR_WRITE, loc);
-            n->target = path;
-            n->value = value;
-            n->operator_loc = op_loc;
-            return p3_shareable(p, (pm_node_t *)n, shareability);
-        }
-        {
-            pm_constant_path_operator_write_node_t *n =
-                NEW_PM_NODE(constant_path_operator_write, CONSTANT_PATH_OPERATOR_WRITE, loc);
-            n->target = path;
+            pm_index_operator_write_node_t *n = NEW_PM_NODE(index_operator_write, INDEX_OPERATOR_WRITE, loc);
+            n->receiver = t->receiver;
+            n->base.flags |= t->base.flags & (PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY | PM_CALL_NODE_FLAGS_SAFE_NAVIGATION);
+            n->opening_loc = t->opening_loc;
+            n->closing_loc = t->closing_loc;
+            n->arguments = t->arguments;
+            n->block = t->block;
             n->value = value;
             n->binary_operator = binary;
             n->binary_operator_loc = op_loc;
@@ -11250,40 +11258,32 @@ new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_nod
             return p3_shareable(p, (pm_node_t *)n, shareability);
         }
       }
-      case PM_INDEX_TARGET_NODE: {
-        pm_index_target_node_t *t = (pm_index_target_node_t *)target;
+      case PM_CONSTANT_PATH_TARGET_NODE: {
+        pm_constant_path_target_node_t *t = (pm_constant_path_target_node_t *)target;
+        pm_constant_path_node_t *path = NEW_PM_NODE(constant_path, CONSTANT_PATH, target->location);
+        path->parent = t->parent;
+        path->name = t->name;
+        path->name_loc = t->name_loc;
+        path->delimiter_loc = t->delimiter_loc;
         if (conjunction) {
-            pm_index_and_write_node_t *n = NEW_PM_NODE(index_and_write, INDEX_AND_WRITE, loc);
-            n->receiver = t->receiver;
-            n->base.flags |= t->base.flags & (PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY | PM_CALL_NODE_FLAGS_SAFE_NAVIGATION);
-            n->opening_loc = t->opening_loc;
-            n->closing_loc = t->closing_loc;
-            n->arguments = t->arguments;
-            n->block = t->block;
+            pm_constant_path_and_write_node_t *n =
+                NEW_PM_NODE(constant_path_and_write, CONSTANT_PATH_AND_WRITE, loc);
+            n->target = path;
             n->value = value;
             n->operator_loc = op_loc;
             return p3_shareable(p, (pm_node_t *)n, shareability);
         }
         if (disjunction) {
-            pm_index_or_write_node_t *n = NEW_PM_NODE(index_or_write, INDEX_OR_WRITE, loc);
-            n->receiver = t->receiver;
-            n->base.flags |= t->base.flags & (PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY | PM_CALL_NODE_FLAGS_SAFE_NAVIGATION);
-            n->opening_loc = t->opening_loc;
-            n->closing_loc = t->closing_loc;
-            n->arguments = t->arguments;
-            n->block = t->block;
+            pm_constant_path_or_write_node_t *n = NEW_PM_NODE(constant_path_or_write, CONSTANT_PATH_OR_WRITE, loc);
+            n->target = path;
             n->value = value;
             n->operator_loc = op_loc;
             return p3_shareable(p, (pm_node_t *)n, shareability);
         }
         {
-            pm_index_operator_write_node_t *n = NEW_PM_NODE(index_operator_write, INDEX_OPERATOR_WRITE, loc);
-            n->receiver = t->receiver;
-            n->base.flags |= t->base.flags & (PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY | PM_CALL_NODE_FLAGS_SAFE_NAVIGATION);
-            n->opening_loc = t->opening_loc;
-            n->closing_loc = t->closing_loc;
-            n->arguments = t->arguments;
-            n->block = t->block;
+            pm_constant_path_operator_write_node_t *n =
+                NEW_PM_NODE(constant_path_operator_write, CONSTANT_PATH_OPERATOR_WRITE, loc);
+            n->target = path;
             n->value = value;
             n->binary_operator = binary;
             n->binary_operator_loc = op_loc;
@@ -12671,21 +12671,7 @@ p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location
         n->operator_loc = op;                                                                                \
         return &n->base;                                                                                     \
     }
-      case PM_LOCAL_VARIABLE_TARGET_NODE: {
-        pm_local_variable_target_node_t *local = (pm_local_variable_target_node_t *)target;
-        pm_local_variable_write_node_t *n = NEW_PM_NODE(local_variable_write, LOCAL_VARIABLE_WRITE, loc);
-        n->name = local->name;
-        n->depth = local->depth;
-        n->name_loc = target->location;
-        n->value = value;
-        n->operator_loc = op;
-        return &n->base;
-      }
-      P3_WRITE_CASE(global_variable, GLOBAL_VARIABLE)
-      P3_WRITE_CASE(instance_variable, INSTANCE_VARIABLE)
-      P3_WRITE_CASE(class_variable, CLASS_VARIABLE)
       P3_WRITE_CASE(constant, CONSTANT)
-#undef P3_WRITE_CASE
       case PM_CONSTANT_PATH_TARGET_NODE: {
         pm_constant_path_target_node_t *t = (pm_constant_path_target_node_t *)target;
         pm_constant_path_node_t *path = NEW_PM_NODE(constant_path, CONSTANT_PATH, target->location);
@@ -12699,6 +12685,32 @@ p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location
         n->operator_loc = op;
         return &n->base;
       }
+      P3_WRITE_CASE(global_variable, GLOBAL_VARIABLE)
+      P3_WRITE_CASE(instance_variable, INSTANCE_VARIABLE)
+      case PM_LOCAL_VARIABLE_TARGET_NODE: {
+        pm_local_variable_target_node_t *local = (pm_local_variable_target_node_t *)target;
+        pm_local_variable_write_node_t *n = NEW_PM_NODE(local_variable_write, LOCAL_VARIABLE_WRITE, loc);
+        n->name = local->name;
+        n->depth = local->depth;
+        n->name_loc = target->location;
+        n->value = value;
+        n->operator_loc = op;
+        return &n->base;
+      }
+      case PM_MULTI_TARGET_NODE: {
+        pm_multi_target_node_t *t = (pm_multi_target_node_t *)target;
+        pm_multi_write_node_t *n = NEW_PM_NODE(multi_write, MULTI_WRITE, loc);
+        n->lefts = t->lefts;
+        n->rest = t->rest;
+        n->rights = t->rights;
+        n->lparen_loc = t->lparen_loc;
+        n->rparen_loc = t->rparen_loc;
+        n->operator_loc = op;
+        n->value = value;
+        return &n->base;
+      }
+      P3_WRITE_CASE(class_variable, CLASS_VARIABLE)
+#undef P3_WRITE_CASE
       case PM_CALL_TARGET_NODE: {
         pm_call_target_node_t *t = (pm_call_target_node_t *)target;
         pm_call_node_t *n = NEW_PM_NODE(call, CALL, loc);
@@ -12733,18 +12745,6 @@ p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location
       }
       case PM_ERROR_RECOVERY_NODE:
         return target;
-      case PM_MULTI_TARGET_NODE: {
-        pm_multi_target_node_t *t = (pm_multi_target_node_t *)target;
-        pm_multi_write_node_t *n = NEW_PM_NODE(multi_write, MULTI_WRITE, loc);
-        n->lefts = t->lefts;
-        n->rest = t->rest;
-        n->rights = t->rights;
-        n->lparen_loc = t->lparen_loc;
-        n->rparen_loc = t->rparen_loc;
-        n->operator_loc = op;
-        n->value = value;
-        return &n->base;
-      }
       default:
         rb_raise(rb_eSyntaxError, "parse3.y: invalid assignment target %d", target->type);
     }
@@ -13742,11 +13742,11 @@ cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool flip_f
             break;
         }
         /* fall through */
+      case PM_SOURCE_LINE_NODE:
+      case PM_SOURCE_ENCODING_NODE:
       case PM_FLOAT_NODE:
       case PM_RATIONAL_NODE:
       case PM_IMAGINARY_NODE:
-      case PM_SOURCE_LINE_NODE:
-      case PM_SOURCE_ENCODING_NODE:
         SWITCH_BY_COND_TYPE(type, warning, "");
         break;
 
@@ -13906,36 +13906,6 @@ p3_void_value(pm_node_t *node)
     if (!node)
         return NULL;
     switch (node->type) {
-      case PM_RETURN_NODE:
-      case PM_BREAK_NODE:
-      case PM_NEXT_NODE:
-      case PM_REDO_NODE:
-      case PM_RETRY_NODE:
-      case PM_MATCH_REQUIRED_NODE:
-        return node;
-      case PM_PARENTHESES_NODE:
-        return p3_void_value(((pm_parentheses_node_t *)node)->body);
-      case PM_STATEMENTS_NODE: {
-        pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
-        for (uint32_t i = 0; i < body->size; i++) {
-            pm_node_t *invalid = p3_void_value(body->nodes[i]);
-            if (invalid)
-                return invalid;
-        }
-        return NULL;
-      }
-      case PM_ELSE_NODE:
-        return p3_void_value((pm_node_t *)((pm_else_node_t *)node)->statements);
-      case PM_IF_NODE: {
-        pm_if_node_t *n = (pm_if_node_t *)node;
-        pm_node_t *left = p3_void_value((pm_node_t *)n->statements);
-        return left && p3_void_value(n->subsequent) ? left : NULL;
-      }
-      case PM_UNLESS_NODE: {
-        pm_unless_node_t *n = (pm_unless_node_t *)node;
-        pm_node_t *left = p3_void_value((pm_node_t *)n->statements);
-        return left && p3_void_value((pm_node_t *)n->else_clause) ? left : NULL;
-      }
       case PM_BEGIN_NODE: {
         pm_begin_node_t *n = (pm_begin_node_t *)node;
         if (n->ensure_clause) {
@@ -13959,6 +13929,13 @@ p3_void_value(pm_node_t *node)
             return p3_void_value((pm_node_t *)n->else_clause);
         return invalid;
       }
+      case PM_RETURN_NODE:
+      case PM_BREAK_NODE:
+      case PM_NEXT_NODE:
+      case PM_REDO_NODE:
+      case PM_RETRY_NODE:
+      case PM_MATCH_REQUIRED_NODE:
+        return node;
       case PM_CASE_NODE:
       case PM_CASE_MATCH_NODE: {
         pm_case_node_t *n = (pm_case_node_t *)node;
@@ -13974,6 +13951,29 @@ p3_void_value(pm_node_t *node)
                 return NULL;
         }
         return invalid;
+      }
+      case PM_STATEMENTS_NODE: {
+        pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
+        for (uint32_t i = 0; i < body->size; i++) {
+            pm_node_t *invalid = p3_void_value(body->nodes[i]);
+            if (invalid)
+                return invalid;
+        }
+        return NULL;
+      }
+      case PM_PARENTHESES_NODE:
+        return p3_void_value(((pm_parentheses_node_t *)node)->body);
+      case PM_ELSE_NODE:
+        return p3_void_value((pm_node_t *)((pm_else_node_t *)node)->statements);
+      case PM_IF_NODE: {
+        pm_if_node_t *n = (pm_if_node_t *)node;
+        pm_node_t *left = p3_void_value((pm_node_t *)n->statements);
+        return left && p3_void_value(n->subsequent) ? left : NULL;
+      }
+      case PM_UNLESS_NODE: {
+        pm_unless_node_t *n = (pm_unless_node_t *)node;
+        pm_node_t *left = p3_void_value((pm_node_t *)n->statements);
+        return left && p3_void_value((pm_node_t *)n->else_clause) ? left : NULL;
       }
       default:
         return NULL;
