@@ -10469,10 +10469,10 @@ void_stmts(struct parser_params *p, pm_node_t *node)
     return body->nodes[body->size - 1];
 }
 
-static bool
+static int
 is_static_content(const pm_node_t *node)
 {
-    if (!node) return true;
+    if (!node) return 1;
     const pm_node_list_t *elements;
     switch (node->type) {
       case PM_HASH_NODE:
@@ -10498,13 +10498,13 @@ is_static_content(const pm_node_t *node)
       case PM_NIL_NODE:
       case PM_TRUE_NODE:
       case PM_FALSE_NODE:
-        return true;
+        return 1;
       default:
-        return false;
+        return 0;
     }
     for (uint32_t i = 0; i < elements->size; i++)
-        if (!is_static_content(elements->nodes[i])) return false;
-    return true;
+        if (!is_static_content(elements->nodes[i])) return 0;
+    return 1;
 }
 
 
