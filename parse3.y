@@ -5726,6 +5726,7 @@ static int tokadd_string(struct parser_params*,int,int,int,long*,rb_encoding**,r
 static void tokaddmbc(struct parser_params *p, int c, rb_encoding *enc);
 static enum yytokentype parse_string(struct parser_params *p, rb_strterm_literal_t *quote);
 static enum yytokentype here_document(struct parser_params *p, rb_strterm_heredoc_t *here);
+static pm_node_t *new_number_literal(struct parser_params *p, enum yytokentype type, int base, int seen_point, enum rb_numeric_type numeric_type);
 
 static void
 parse3_set_literal(struct parser_params *p, p3_value_t value)
@@ -7610,12 +7611,21 @@ number_literal_suffix(struct parser_params *p, int mask)
 static enum yytokentype
 set_number_literal(struct parser_params *p, enum yytokentype type, int suffix, int base, int seen_point)
 {
+    enum rb_numeric_type numeric_type = integer_literal;
+
+    if (type == tFLOAT) {
+        numeric_type = float_literal;
+    }
+
     if (suffix & NUM_SUFFIX_R) {
         type = tRATIONAL;
+        numeric_type = rational_literal;
     }
     if (suffix & NUM_SUFFIX_I) {
         type = tIMAGINARY;
     }
+
+    set_parser_s_value(p3_from_node(new_number_literal(p, type, base, seen_point, numeric_type)));
     SET_LEX_STATE(EXPR_END);
     return type;
 }
@@ -12509,9 +12519,9 @@ p3_text_intern(p3_value_t value)
 }
 
 static p3_value_t
-p3_text_without_underscores(struct parse3_data *q, p3_value_t value)
+p3_text_without_underscores(struct parse3_data *q, const char *source, size_t size)
 {
-    p3_value_t result = p3_text_dup(q, value);
+    p3_value_t result = p3_text_new(q, source, size);
     char *bytes = (char *)result.token->bytes;
     size_t length = 0;
     for (size_t i = 0; i < result.token->length; i++) if (bytes[i] != '_') bytes[length++] = bytes[i];
@@ -13398,6 +13408,78 @@ parse3_string(struct parser_params *p, rb_parser_string_t *string)
     return p3_string_segments(p, n);
 }
 
+static pm_node_t *
+new_number_literal(struct parser_params *p, enum yytokentype type, int base, int seen_point, enum rb_numeric_type numeric_type)
+{
+    struct parse3_data *q = p->prism;
+    /* Use the same bytes that the normal or delayed scan will dispatch. */
+    rb_parser_string_t *delayed = p->delayed.token;
+    const char *source = delayed ? delayed->ptr : p->lex.ptok;
+    size_t length = delayed ? delayed->len : p->lex.pcur - p->lex.ptok;
+    const uint8_t *start = (const uint8_t *)source, *end = start + length;
+    if (type == tIMAGINARY)
+        end--;
+    if (numeric_type == rational_literal)
+        end--;
+
+    pm_integer_base_t integer_base = PM_INTEGER_BASE_DECIMAL;
+    pm_node_flags_t flags = PM_INTEGER_BASE_FLAGS_DECIMAL;
+    switch (base) {
+      case 2:
+        integer_base = PM_INTEGER_BASE_BINARY;
+        flags = PM_INTEGER_BASE_FLAGS_BINARY;
+        break;
+      case 8:
+        integer_base = PM_INTEGER_BASE_OCTAL;
+        flags = PM_INTEGER_BASE_FLAGS_OCTAL;
+        break;
+      case 16:
+        integer_base = PM_INTEGER_BASE_HEXADECIMAL;
+        flags = PM_INTEGER_BASE_FLAGS_HEXADECIMAL;
+        break;
+    }
+
+    /* The scan event supplies the final location, including delayed tokens. */
+    pm_location_t loc = {0};
+    pm_node_t *numeric;
+    switch (numeric_type) {
+      case integer_literal: {
+        pm_integer_node_t *n = NEW_PM_NODE(integer, INTEGER, loc);
+        pm_integer_parse(q->arena, &n->value, integer_base, start, end);
+        n->base.flags |= flags;
+        numeric = &n->base;
+        break;
+      }
+      case float_literal: {
+        pm_float_node_t *n = NEW_PM_NODE(float, FLOAT, loc);
+        p3_value_t cleaned = p3_text_without_underscores(q, source, length);
+        n->value = ruby_strtod(p3_text_ptr(cleaned), NULL);
+        numeric = &n->base;
+        break;
+      }
+      case rational_literal: {
+        pm_rational_node_t *n = NEW_PM_NODE(rational, RATIONAL, loc);
+        n->base.flags |= flags;
+        if (seen_point)
+            pm_integer_parse_rational(q->arena, &n->numerator, &n->denominator, start, end);
+        else {
+            pm_integer_parse(q->arena, &n->numerator, integer_base, start, end);
+            n->denominator = pm_integer_uint64(1);
+        }
+        numeric = &n->base;
+        break;
+      }
+      default:
+        rb_bug("unexpected numeric type: %d", numeric_type);
+    }
+    if (type == tIMAGINARY) {
+        pm_imaginary_node_t *n = NEW_PM_NODE(imaginary, IMAGINARY, loc);
+        n->numeric = numeric;
+        numeric = &n->base;
+    }
+    return numeric;
+}
+
 static p3_value_t
 parse3_scan(struct parser_params *p, int kind, p3_value_t raw)
 {
@@ -13418,78 +13500,17 @@ parse3_scan(struct parser_params *p, int kind, p3_value_t raw)
         q->parser->source_end = q->parser->start + loc.start;
         return raw;
       case tINTEGER:
+      case tFLOAT:
       case tRATIONAL:
-      case tIMAGINARY:
-      case tFLOAT: {
-        const uint8_t *start = (const uint8_t *)p3_text_ptr(raw), *end = start + p3_text_size(raw);
-        if (kind == tIMAGINARY)
-            end--;
-        bool rational = kind == tRATIONAL || (kind == tIMAGINARY && end > start && end[-1] == 'r');
-        if (rational)
-            end--;
-        bool floating = memchr(start, '.', end - start) || memchr(start, 'e', end - start) ||
-                        memchr(start, 'E', end - start);
-        pm_integer_base_t base = PM_INTEGER_BASE_DECIMAL;
-        pm_node_flags_t flags = PM_INTEGER_BASE_FLAGS_DECIMAL;
-        const uint8_t *digits = start + (*start == '+');
-        if (end - digits > 1 && digits[0] == '0') {
-            switch (digits[1]) {
-              case 'x':
-              case 'X':
-                base = PM_INTEGER_BASE_HEXADECIMAL;
-                flags = PM_INTEGER_BASE_FLAGS_HEXADECIMAL;
-                floating = false;
-                break;
-              case 'b':
-              case 'B':
-                base = PM_INTEGER_BASE_BINARY;
-                flags = PM_INTEGER_BASE_FLAGS_BINARY;
-                floating = false;
-                break;
-              case 'd':
-              case 'D':
-              case '.':
-              case 'e':
-              case 'E':
-                break;
-              default:
-                base = PM_INTEGER_BASE_OCTAL;
-                flags = PM_INTEGER_BASE_FLAGS_OCTAL;
-                break;
-            }
-        }
-        pm_node_t *numeric;
-        if (rational) {
-            pm_rational_node_t *n = NEW_PM_NODE(rational, RATIONAL, loc);
-            n->base.flags = flags;
-            if (floating)
-                pm_integer_parse_rational(q->arena, &n->numerator, &n->denominator, start, end);
-            else {
-                pm_integer_parse(q->arena, &n->numerator, base, start, end);
-                n->denominator = pm_integer_uint64(1);
-            }
-            numeric = &n->base;
-        }
-        else if (floating) {
-            pm_float_node_t *n = NEW_PM_NODE(float, FLOAT, loc);
-            p3_value_t cleaned = p3_text_without_underscores(q, raw);
-            n->value = ruby_strtod(p3_text_ptr(cleaned), NULL);
-            numeric = &n->base;
-        }
-        else {
-            pm_integer_node_t *n = NEW_PM_NODE(integer, INTEGER, loc);
-            pm_integer_parse(q->arena, &n->value, base, start, end);
-            n->base.flags = flags;
-            numeric = &n->base;
-        }
-        numeric->flags |= PM_NODE_FLAG_STATIC_LITERAL;
+      case tIMAGINARY: {
+        pm_node_t *numeric = p3_node(q->literal);
+        numeric->location = loc;
         if (kind == tIMAGINARY) {
-            pm_imaginary_node_t *n = NEW_PM_NODE(imaginary, IMAGINARY, loc);
-            n->numeric = numeric;
-            numeric->location.length--;
-            numeric = &n->base;
+            pm_node_t *child = ((pm_imaginary_node_t *)numeric)->numeric;
+            child->location = loc;
+            child->location.length--;
         }
-        return P3_WRAP(numeric);
+        return q->literal;
       }
       case tSTRING_CONTENT:
       case tCHAR: {

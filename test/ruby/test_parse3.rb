@@ -36,6 +36,22 @@ class TestParse3 < Test::Unit::TestCase
     end
   end
 
+  def test_numeric_literal_values
+    ['0r', '0_0', '0B1_0', '0D1_0', '0XDE_AD', '0xFer', '0b10r',
+     '1_2.5_0', '1e2', '1E+2', '1e-2', '1.25r', '2ri', '0xFEri',
+     '1.25i', '1.25ri', '1e2i', '+1.25ri', '0.0ri'].each do |source|
+      assert_same_tree(source)
+    end
+  end
+
+  def test_numeric_literal_locations
+    ["\t0xff; 1_000\r\n  1.25r; 2ri\r\n", "\xEF\xBB\xBF+0xFEri\n",
+     '  1.25ri', '"#{0xFEri}:#{1.25r}"', "<<TEXT\n\#{1.25ri}\nTEXT\n",
+     "1.25ri\n  .to_s", "[<<TEXT, 1.25ri]\nbody\nTEXT\n"].each do |source|
+      assert_same_tree(source)
+    end
+  end
+
   def test_calls
     ['foo', 'foo!', 'foo()', 'foo(1)', 'foo(1, nil, true)',
      'foo(bar(1), baz())', '1.foo', 'foo.bar', 'foo.bar(1, 2).baz()'].each do |source|
