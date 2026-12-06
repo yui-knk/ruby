@@ -351,6 +351,9 @@ static void parse3_string_boundary(struct parser_params *p, bool before);
 static p3_value_t parse3_string(struct parser_params *p, rb_parser_string_t *string);
 static pm_lambda_node_t *new_lambda_body(struct parser_params *p, pm_node_t *body, const YYLTYPE *opening_loc, const YYLTYPE *closing_loc);
 static void parse3_compile_error(struct parser_params *p, const char *format, ...);
+#ifndef RIPPER
+static void parse3_compile_error_at(struct parser_params *p, const rb_code_location_t *loc, VALUE message);
+#endif
 static void parse3_error_at(struct parser_params *p, pm_location_t location, const char *message);
 static pm_node_t *p3_as_node(struct parser_params *p, p3_value_t value);
 
@@ -14379,7 +14382,12 @@ value_expr(struct parser_params *p, pm_node_t *node)
 #ifdef RIPPER
         yyerror1(&void_node->location, "void value expression");
 #else
-        compile_error(p, "void value expression");
+        const pm_location_t *location = &void_node->location;
+        rb_code_location_t loc = {
+            source_position(p, location->start),
+            source_position(p, PM_LOCATION_END(location)),
+        };
+        parse3_compile_error_at(p, &loc, rb_str_new_cstr("void value expression"));
 #endif
         return FALSE;
     }
@@ -16104,19 +16112,32 @@ parse3_compile_error(struct parser_params *p, const char *format, ...)
     ripper_dispatch1(p, rb_intern("compile_error"), message);
     p->error_p = true;
 #else
-    VALUE error = rb_sprintf("%s:%d: %s\n", p->ruby_sourcefile, p->ruby_sourceline, StringValueCStr(message));
+    parse3_compile_error_at(p, NULL, message);
+#endif
+}
+
+#ifndef RIPPER
+static void
+parse3_compile_error_at(struct parser_params *p, const rb_code_location_t *loc, VALUE message)
+{
+    int lineno = loc ? loc->end_pos.lineno : p->ruby_sourceline;
+    VALUE error = rb_sprintf("%s:%d: %s\n", p->ruby_sourcefile, lineno, StringValueCStr(message));
     rb_enc_associate(error, p->enc);
-    if (p->lex.lastline) {
-        rb_code_location_t location = current_code_location(p);
+    if (p->lex.lastline && (!loc || loc->beg_pos.lineno == p->ruby_sourceline)) {
+        rb_code_location_t current;
+        if (!loc) {
+            current = current_code_location(p);
+            loc = &current;
+        }
         VALUE exception = rb_exc_new_str(rb_eSyntaxError, error);
-        ruby_show_error_line(p, exception, &location, p->ruby_sourceline, p->lex.lastline);
+        ruby_show_error_line(p, exception, loc, p->ruby_sourceline, p->lex.lastline);
     }
     if (NIL_P(p->prism->errors)) p->prism->errors = error;
     else rb_str_append(p->prism->errors, error);
     p->error_p = true;
     if (!p->prism->recover_error) rb_exc_raise(parse3_syntax_error(p->prism));
-#endif
 }
+#endif
 
 static void
 parse3_error_at(struct parser_params *p, pm_location_t location, const char *message)
