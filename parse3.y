@@ -1412,6 +1412,12 @@ clear_block_exit(struct parser_params *p, bool error)
 }
 
 static void
+next_rescue_context(struct lex_context *next, const struct lex_context *outer, enum rescue_context def)
+{
+    next->in_rescue = outer->in_rescue == after_rescue ? after_rescue : def;
+}
+
+static void
 restore_defun(struct parser_params *p, struct def_head *head)
 {
     clear_block_exit(p, true);
@@ -2533,10 +2539,11 @@ bodystmt	: compstmt(stmts)[body]
                   k_else
                     {
                         if (!$opt_rescue) yyerror1(&@k_else, "else without rescue is useless");
+                        next_rescue_context(&p->ctxt, &$ctxt, after_else);
                     }
                   compstmt(stmts)[elsebody]
                     {
-
+                        next_rescue_context(&p->ctxt, &$ctxt, after_ensure);
                     }
                   opt_ensure
                     {
@@ -2547,7 +2554,7 @@ bodystmt	: compstmt(stmts)[body]
                   lex_ctxt[ctxt]
                   opt_rescue
                     {
-
+                        next_rescue_context(&p->ctxt, &$ctxt, after_ensure);
                     }
                   opt_ensure
                     {
@@ -2657,6 +2664,7 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                     {
                         clear_block_exit(p, true);
                         restore_block_exit(p, $block_open);
+                        p->ctxt.in_rescue = $k_end.in_rescue;
                         $$ = new_postexe(p, $body, &@$, &@k_end, &@lbrace, &@rbrace);
                     /*% ripper: END!($:body) %*/
                     }
@@ -3837,7 +3845,7 @@ primary		: inline_primary
                     p->ctxt.in_rescue = $k_class.in_rescue;
                 /*% ripper: class!($:cpath, $:superclass, $:bodystmt) %*/
                 }
-            | k_class tLSHFT {} expr_value
+            | k_class tLSHFT {p->ctxt.in_rescue = $k_class.in_rescue;} expr_value
                 {
                     p->ctxt.in_rescue = before_rescue;
                     begin_definition("", &@k_class, &@tLSHFT);
@@ -3913,6 +3921,14 @@ primary		: inline_primary
                 }
             | keyword_retry[kw]
                 {
+                    if (!p->ctxt.in_defined) {
+                        switch (p->ctxt.in_rescue) {
+                          case before_rescue: exit_error(p, &@kw, "Invalid retry without rescue"); break;
+                          case after_rescue: /* ok */ break;
+                          case after_else: exit_error(p, &@kw, "Invalid retry after else"); break;
+                          case after_ensure: exit_error(p, &@kw, "Invalid retry after ensure"); break;
+                        }
+                    }
                     $$ = new_retry(p, &@$);
                 /*% ripper: retry! %*/
                 }
@@ -14327,46 +14343,6 @@ value_expr(struct parser_params *p, pm_node_t *node)
     return TRUE;
 }
 
-struct p3_exits {
-    bool retry_allowed;
-    struct parser_params *parser;
-};
-static pm_visit_result_t
-p3_check_exits(const pm_node_t *node, void *opaque)
-{
-    struct p3_exits state = *(struct p3_exits *)opaque;
-    switch (node->type) {
-      case PM_DEFINED_NODE:
-        state.retry_allowed = true;
-        break;
-      case PM_CLASS_NODE:
-      case PM_MODULE_NODE:
-      case PM_SINGLETON_CLASS_NODE:
-      case PM_DEF_NODE:
-      case PM_LAMBDA_NODE:
-        state.retry_allowed = false;
-        break;
-      case PM_RESCUE_MODIFIER_NODE: {
-        const pm_rescue_modifier_node_t *rescue = (const pm_rescue_modifier_node_t *)node;
-        pm_visit_node(rescue->expression, p3_check_exits, &state);
-        state.retry_allowed = true;
-        pm_visit_node(rescue->rescue_expression, p3_check_exits, &state);
-        return PM_VISIT_SKIP;
-      }
-      case PM_RESCUE_NODE:
-        state.retry_allowed = true;
-        break;
-      case PM_RETRY_NODE:
-        if (!state.retry_allowed)
-            parse3_error_at(state.parser, node->location, "Invalid retry");
-        break;
-      default:
-        break;
-    }
-    pm_visit_child_nodes(node, p3_check_exits, &state);
-    return PM_VISIT_SKIP;
-}
-
 static bool
 p3_empty_parameters(pm_parameters_node_t *n)
 {
@@ -16231,8 +16207,6 @@ parse3_parse_body(VALUE owner)
         pm_program_node_t *program = (pm_program_node_t *)root;
         program->statements = pm_parser_wrap_statements(q->parser, program->statements);
     }
-    struct p3_exits exits = {options->scopes_count > 0, p};
-    pm_visit_node(root, p3_check_exits, &exits);
     if (p->error_p || !NIL_P(q->errors)) rb_exc_raise(parse3_syntax_error(q));
     return Qnil;
 }
