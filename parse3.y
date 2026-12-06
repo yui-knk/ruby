@@ -449,11 +449,23 @@ struct lex_context {
     unsigned int capture_in_pattern: 1;
 };
 struct p3_context { struct lex_context context; struct p3_context *previous; };
+struct block_exit {
+    pm_node_t *node;
+    YYLTYPE location;
+    struct block_exit *next;
+};
+
+struct block_exits {
+    struct block_exit *head;
+    struct block_exit **tail;
+};
+
 struct def_head {
     pm_node_t *receiver;
     ID name;
     struct lex_context ctxt;
     YYLTYPE keyword_loc, operator_loc, name_loc;
+    struct block_exits *exits;
 };
 
 
@@ -670,6 +682,7 @@ struct parser_params {
     rb_encoding *enc;
     token_info *token_info;
     struct case_labels *case_labels;
+    struct block_exits *exits;
 
     VALUE debug_buffer;
     VALUE debug_output;
@@ -1288,6 +1301,87 @@ aryptn_pre_args(struct parser_params *p, VALUE pre_arg, VALUE pre_args)
 #define KWD2EID(t, v) keyword_##t
 
 
+static pm_node_t *
+add_block_exit(struct parser_params *p, pm_node_t *node, const YYLTYPE *loc)
+{
+    struct block_exits *exits = p->exits;
+    if (exits && !p->ctxt.in_defined) {
+        struct block_exit *exit = PM_ARENA_ALLOC(p->prism->arena, struct block_exit);
+        *exit = (struct block_exit){node, *loc, 0};
+        *exits->tail = exit;
+        exits->tail = &exit->next;
+    }
+    return node;
+}
+
+static struct block_exits *
+init_block_exit(struct parser_params *p)
+{
+    struct block_exits *old = p->exits;
+    struct block_exits *exits = PM_ARENA_ALLOC(p->prism->arena, struct block_exits);
+    exits->head = 0;
+    exits->tail = &exits->head;
+    p->exits = exits;
+    return old;
+}
+
+static struct block_exits *
+allow_block_exit(struct parser_params *p)
+{
+    struct block_exits *exits = p->exits;
+    p->exits = 0;
+    return exits;
+}
+
+static void
+restore_block_exit(struct parser_params *p, struct block_exits *exits)
+{
+    p->exits = exits;
+}
+
+static void
+clear_block_exit(struct parser_params *p, bool error)
+{
+    struct block_exits *exits = p->exits;
+    if (!exits) return;
+    if (error) {
+        for (struct block_exit *e = exits->head; e; e = e->next) {
+            const char *message;
+            switch (e->node->type) {
+              case PM_BREAK_NODE:
+                message = "Invalid break";
+                break;
+              case PM_NEXT_NODE:
+                message = "Invalid next";
+                break;
+              case PM_REDO_NODE:
+                message = "Invalid redo";
+                break;
+              default:
+                message = "unexpected node";
+                break;
+            }
+#ifdef RIPPER
+            yyerror1(&e->location, message);
+#else
+            /* Collect this error without skipping checks after yyparse. */
+            bool error_p = p->error_p;
+            parse3_error_at(p, e->node->location, message);
+            p->error_p = error_p;
+#endif
+        }
+    }
+    exits->head = 0;
+    exits->tail = &exits->head;
+}
+
+static void
+restore_defun(struct parser_params *p, struct def_head *head)
+{
+    clear_block_exit(p, true);
+    restore_block_exit(p, head->exits);
+}
+
 static void
 endless_method_name(struct parser_params *p, ID mid, const YYLTYPE *loc)
 {
@@ -1799,8 +1893,8 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     parse3_printf(p, "%.*s", (int)pm_constant_length(constant), pm_constant_start(constant));
 } tBACK_REF
 %printer {
-    /* allow_exits does not initialize its semantic value yet. */
-} allow_exits
+    if ($$) parse3_printf(p, "block exits");
+} <exits>
 
 %destructor {
     pop_case_labels(p, $$);
@@ -1826,6 +1920,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     pm_lambda_node_t *node_lambda;
     pm_parameters_node_t *node_args;
     struct def_head *def;
+    struct block_exits *exits;
     struct p3_sequence *list;
     p3_value_t value;
     ID id;
@@ -1914,7 +2009,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> literal numeric simple_numeric ssym dsym symbol cpath
 %type <def> defn_head defs_head
 %type <ctxt> k_def
-%type <value> allow_exits
+%type <exits> block_open k_while k_until k_for allow_exits
 %type <node> top_stmts top_stmt begin_block endless_arg endless_command
 %type <node> bodystmt stmts stmt_or_begin stmt expr arg ternary primary
 %type <node> command command_call command_call_value method_call
@@ -2130,6 +2225,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                 : defn_head[head] f_opt_paren_args[args] '=' bodystmt
                     {
                         endless_method_name(p, $head->name, &@head);
+                        restore_defun(p, $head);
                         local_pop(p);
                         $$ = new_bodystmt(p, $bodystmt, NULL, NULL, NULL, &@$, NULL);
                         $$ = new_defn(p, $head, $args, $$, true, &@$, &@3);
@@ -2139,6 +2235,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                 | defs_head[head] f_opt_paren_args[args] '=' bodystmt
                     {
                         endless_method_name(p, $head->name, &@head);
+                        restore_defun(p, $head);
                         local_pop(p);
                         $$ = new_bodystmt(p, $bodystmt, NULL, NULL, NULL, &@$, NULL);
                         $$ = new_defn(p, $head, $args, $$, true, &@$, &@3);
@@ -2337,6 +2434,9 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 program		:  {
                         SET_LEX_STATE(EXPR_BEG);
                         local_push(p, ifndef_ripper(1)+0);
+                        /* jumps are possible in the top-level loop. */
+                        if (!ifndef_ripper((p->prism->parser->command_line & (PM_OPTIONS_COMMAND_LINE_N | PM_OPTIONS_COMMAND_LINE_P))) + 0)
+                            init_block_exit(p);
                     }
                   compstmt(top_stmts)
                     {
@@ -2369,7 +2469,8 @@ top_stmts	: none
 
 top_stmt	: stmt
                     {
-
+                        clear_block_exit(p, true);
+                        $$ = $1;
                     }
                 | keyword_BEGIN begin_block
                     {
@@ -2380,12 +2481,11 @@ top_stmt	: stmt
                     }
                 ;
 
-block_open	: '{' {
-
-                    };
+block_open	: '{' {$$ = init_block_exit(p);};
 
 begin_block	: block_open compstmt(top_stmts) '}'
                     {
+                        restore_block_exit(p, $block_open);
                         $$ = new_preexe(p, $compstmt, &@$, &@block_open, &@3);
                     /*% ripper: BEGIN!($:compstmt) %*/
                     }
@@ -2448,9 +2548,7 @@ stmt_or_begin	: stmt
                     }
                 ;
 
-allow_exits	: {
-
-                    };
+allow_exits	: {$$ = allow_block_exit(p);};
 
 k_END		: keyword_END lex_ctxt
                     {
@@ -2503,11 +2601,13 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                     }
                 | stmt[body] modifier_while[mod] expr_value[cond_expr]
                     {
+                        clear_block_exit(p, false);
                         $$ = new_while(p, P3_WHILE_MOD, cond(p, $cond_expr), $body, &@$, &@mod, NULL, NULL);
                     /*% ripper: while_mod!($:cond_expr, $:body) %*/
                     }
                 | stmt[body] modifier_until[mod] expr_value[cond_expr]
                     {
+                        clear_block_exit(p, 0);
                         $$ = new_while(p, P3_UNTIL_MOD, cond(p, $cond_expr), $body, &@$, &@mod, NULL, NULL);
                     /*% ripper: until_mod!($:cond_expr, $:body) %*/
                     }
@@ -2519,6 +2619,8 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                     }
                 | k_END[k_end] block_open[lbrace] compstmt(stmts)[body] '}'[rbrace]
                     {
+                        clear_block_exit(p, true);
+                        restore_block_exit(p, $block_open);
                         $$ = new_postexe(p, $body, &@$, &@k_end, &@lbrace, &@rbrace);
                     /*% ripper: END!($:body) %*/
                     }
@@ -2645,6 +2747,7 @@ def_name	: fname
 defn_head	: k_def def_name
                     {
                         $$ = new_def_head(p, NULL, $def_name, $k_def, &@k_def, NULL, &@def_name);
+                        $$->exits = init_block_exit(p);
                     /*% ripper: $:def_name %*/
                     }
                 ;
@@ -2657,6 +2760,7 @@ defs_head	: k_def singleton dot_or_colon
                     {
                         SET_LEX_STATE(EXPR_ENDFN|EXPR_LABEL);
                         $$ = new_def_head(p, $singleton, $def_name, $k_def, &@k_def, &@dot_or_colon, &@def_name);
+                        $$->exits = init_block_exit(p);
                     /*% ripper: [$:singleton, $:dot_or_colon, $:def_name] %*/
                     }
                 ;
@@ -2763,13 +2867,13 @@ command		: fcall command_args       %prec tLOWEST
                 | k_break_arg call_args
                     {
                         CMDARG_POP();
-                        $$ = new_break(p, ret_args(p, $2), &@$, &@1);
+                        $$ = add_block_exit(p, new_break(p, ret_args(p, $2), &@$, &@1), &@$);
                     /*% ripper: break!($:2) %*/
                     }
                 | k_next_arg call_args
                     {
                         CMDARG_POP();
-                        $$ = new_next(p, ret_args(p, $2), &@$, &@1);
+                        $$ = add_block_exit(p, new_next(p, ret_args(p, $2), &@$, &@1), &@$);
                     /*% ripper: next!($:2) %*/
                     }
                 ;
@@ -3626,6 +3730,7 @@ primary		: inline_primary
               compstmt(stmts)[body]
               k_end[k_end]
                 {
+                    restore_block_exit(p, $kw);
                     $$ = new_while(p, P3_WHILE, cond(p, $cond), $body, &@$, &@kw, &@cond, &@k_end);
                 /*% ripper: while!($:cond, $:body) %*/
                 }
@@ -3633,6 +3738,7 @@ primary		: inline_primary
               compstmt(stmts)[body]
               k_end[k_end]
                 {
+                    restore_block_exit(p, $kw);
                     $$ = new_while(p, P3_UNTIL, cond(p, $cond), $body, &@$, &@kw, &@cond, &@k_end);
                 /*% ripper: until!($:cond, $:body) %*/
                 }
@@ -3670,6 +3776,7 @@ primary		: inline_primary
               compstmt(stmts)[compstmt]
               k_end[k_end]
                 {
+                    restore_block_exit(p, $k_for);
                     YYLTYPE do_keyword_loc = $do == keyword_do_cond ? @do : NULL_LOC;
                     $$ = new_for(p, $for_var, $expr_value, $compstmt, &@$, &@k_for, &@keyword_in, &do_keyword_loc, &@k_end);
                 /*% ripper: for!($:for_var, $:expr_value, $:compstmt) %*/
@@ -3736,6 +3843,7 @@ primary		: inline_primary
               bodystmt
               k_end
                 {
+                    restore_defun(p, $head);
                     local_pop(p);
                     $$ = new_defn(p, $head, $args, $bodystmt, false, &@$, &@k_end);
                 /*% ripper: def!($:head, $:args, $:bodystmt) %*/
@@ -3748,23 +3856,24 @@ primary		: inline_primary
               bodystmt
               k_end
                 {
+                    restore_defun(p, $head);
                     local_pop(p);
                     $$ = new_defn(p, $head, $args, $bodystmt, false, &@$, &@k_end);
                 /*% ripper: defs!(*$:head[0..2], $:args, $:bodystmt) %*/
                 }
             | keyword_break[kw]
                 {
-                    $$ = new_break(p, new_list(p, &@$), &@$, &@kw);
+                    $$ = add_block_exit(p, new_break(p, new_list(p, &@$), &@$, &@kw), &@$);
                 /*% ripper: break!(args_new!) %*/
                 }
             | keyword_next[kw]
                 {
-                    $$ = new_next(p, new_list(p, &@$), &@$, &@kw);
+                    $$ = add_block_exit(p, new_next(p, new_list(p, &@$), &@$, &@kw), &@$);
                 /*% ripper: next!(args_new!) %*/
                 }
             | keyword_redo[kw]
                 {
-                    $$ = new_redo(p, &@$);
+                    $$ = add_block_exit(p, new_redo(p, &@$), &@$);
                 /*% ripper: redo! %*/
                 }
             | keyword_retry[kw]
@@ -3811,6 +3920,7 @@ k_unless	: keyword_unless
 
 k_while		: keyword_while[kw] allow_exits
                     {
+                        $$ = $allow_exits;
                         token_info_push(p, "while", &@$);
                         push_end_expect_token_locations(p, &@kw.beg_pos);
                     }
@@ -3818,6 +3928,7 @@ k_while		: keyword_while[kw] allow_exits
 
 k_until		: keyword_until[kw] allow_exits
                     {
+                        $$ = $allow_exits;
                         token_info_push(p, "until", &@$);
                         push_end_expect_token_locations(p, &@kw.beg_pos);
                     }
@@ -3832,6 +3943,7 @@ k_case		: keyword_case
 
 k_for		: keyword_for[kw] allow_exits
                     {
+                        $$ = $allow_exits;
                         token_info_push(p, "for", &@$);
                         push_end_expect_token_locations(p, &@kw.beg_pos);
                     }
@@ -4178,6 +4290,7 @@ lambda		: tLAMBDA[lpar]
                   lambda_body[body]
                     {
                         p->lex.lpar_beg = $lpar;
+                        restore_block_exit(p, $allow_exits);
                         CMDARG_POP();
                         $$ = new_lambda(p, $args, $body, &@$, &@lpar);
                         dyna_pop(p, $dyna);
@@ -4326,6 +4439,7 @@ brace_body	: {$$ = dyna_push(p);}[dyna]<vars>
                         $$ = new_iter(p, P3_BRACE_BLOCK, $args, $compstmt, &@$);
                         dyna_pop(p, $dyna);
                     /*% ripper: brace_block!($:args, $:compstmt) %*/
+                        restore_block_exit(p, $allow_exits);
                     }
                 ;
 
@@ -4340,6 +4454,7 @@ do_body 	:   {
                         CMDARG_POP();
                         dyna_pop(p, $dyna);
                     /*% ripper: do_block!($:args, $:bodystmt) %*/
+                        restore_block_exit(p, $allow_exits);
                     }
                 ;
 
@@ -11925,6 +12040,7 @@ parser_initialize(struct parser_params *p)
     p->debug_buffer = Qnil;
     p->debug_output = rb_ractor_stdout();
     p->enc = rb_utf8_encoding();
+    p->exits = 0;
 }
 
 
@@ -11970,6 +12086,7 @@ parse3_ripper_free_ast(VALUE pointer)
             st_free_table(entry->table);
         p->pktbl = NULL;
         clear_case_labels(p);
+        p->exits = 0;
         pm_parser_free(q->parser);
         pm_arena_free(q->arena);
         pm_options_free((pm_options_t *)q->options);
@@ -14209,7 +14326,7 @@ value_expr(struct parser_params *p, pm_node_t *node)
 }
 
 struct p3_exits {
-    bool return_allowed, break_allowed, retry_allowed, in_method;
+    bool return_allowed, retry_allowed, in_method;
     struct parser_params *parser;
     bool in_defined;
 };
@@ -14220,32 +14337,23 @@ p3_check_exits(const pm_node_t *node, void *opaque)
     switch (node->type) {
       case PM_DEFINED_NODE:
         state.in_defined = true;
-        state.break_allowed = state.retry_allowed = true;
+        state.retry_allowed = true;
         break;
       case PM_CLASS_NODE:
       case PM_MODULE_NODE:
-        state = (struct p3_exits){false, false, false, false, state.parser};
+        state = (struct p3_exits){false, false, false, state.parser};
         break;
       case PM_SINGLETON_CLASS_NODE:
-        state = (struct p3_exits){state.in_method, false, false, state.in_method, state.parser};
+        state = (struct p3_exits){state.in_method, false, state.in_method, state.parser};
         break;
       case PM_DEF_NODE:
-        state = (struct p3_exits){true, false, false, true, state.parser};
+        state = (struct p3_exits){true, false, true, state.parser};
         break;
       case PM_LAMBDA_NODE:
-        state = (struct p3_exits){true, true, false, state.in_method, state.parser};
+        state = (struct p3_exits){true, false, state.in_method, state.parser};
         break;
       case PM_BLOCK_NODE:
         state.return_allowed = true;
-        state.break_allowed = true;
-        break;
-      case PM_WHILE_NODE:
-      case PM_UNTIL_NODE:
-      case PM_FOR_NODE:
-        state.break_allowed = true;
-        break;
-      case PM_POST_EXECUTION_NODE:
-        state.break_allowed = false;
         break;
       case PM_RESCUE_MODIFIER_NODE: {
         const pm_rescue_modifier_node_t *rescue = (const pm_rescue_modifier_node_t *)node;
@@ -14260,14 +14368,6 @@ p3_check_exits(const pm_node_t *node, void *opaque)
       case PM_RETURN_NODE:
         if (!state.return_allowed)
             parse3_error_at(state.parser, node->location, "Invalid return in class/module body");
-        break;
-      case PM_BREAK_NODE:
-      case PM_NEXT_NODE:
-      case PM_REDO_NODE:
-        if (!state.break_allowed)
-            parse3_error_at(state.parser, node->location,
-                           node->type == PM_BREAK_NODE ? "Invalid break" :
-                           node->type == PM_NEXT_NODE ? "Invalid next" : "Invalid redo");
         break;
       case PM_YIELD_NODE:
         if (!state.in_method && !state.in_defined && !state.parser->prism->options->scopes_count)
@@ -16150,9 +16250,9 @@ parse3_parse_body(VALUE owner)
         pm_program_node_t *program = (pm_program_node_t *)root;
         program->statements = pm_parser_wrap_statements(q->parser, program->statements);
     }
-    struct p3_exits exits = {true, false, options->scopes_count > 0, false, p};
+    struct p3_exits exits = {true, options->scopes_count > 0, false, p};
     pm_visit_node(root, p3_check_exits, &exits);
-    if (p->error_p) rb_exc_raise(parse3_syntax_error(q));
+    if (p->error_p || !NIL_P(q->errors)) rb_exc_raise(parse3_syntax_error(q));
     return Qnil;
 }
 
