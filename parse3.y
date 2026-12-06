@@ -217,7 +217,7 @@ static pm_call_node_t *p3_call(struct parse3_data *q, pm_node_t *receiver, ID na
 static pm_node_t *p3_expression(struct parse3_data *q, p3_value_t value);
 static pm_node_list_t p3_parameters_list(struct parse3_data *q, p3_value_t value);
 static void p3_string_bounds(struct parse3_data *q, pm_node_t *node, pm_location_t *opening, pm_location_t *closing);
-static void p3_predicate(struct parser_params *p, pm_node_t *node, enum cond_type type, bool flip_flop);
+static void cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool flip_flop);
 static pm_node_t *p3_shareable(struct parser_params *p, pm_node_t *node, enum rb_parser_shareability shareability);
 static const pm_regexp_match_t *p3_regexp(struct parser_params *p, pm_node_t *node, bool captures);
 static pm_node_t *p3_match_write(struct parser_params *p, pm_call_node_t *call, const pm_regexp_match_t *match);
@@ -972,6 +972,8 @@ set_embraced_location(struct parser_params *p, pm_block_node_t *node, const rb_c
 #endif
 
 
+static pm_node_t *cond(struct parser_params *p, pm_node_t *node);
+static pm_node_t *method_cond(struct parser_params *p, pm_node_t *node);
 static void p3_conditional_end(pm_node_t *node, pm_location_t end);
 static pm_node_t *new_if(struct parser_params *p, enum p3_if_kind kind, pm_node_t *predicate_value, pm_node_t *body, pm_node_t *tail, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword, const YYLTYPE *end_keyword);
 static pm_node_t *new_unless(struct parser_params *p, enum p3_unless_kind kind, pm_node_t *predicate_value, pm_node_t *body, pm_node_t *tail, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword, const YYLTYPE *end_keyword);
@@ -2392,12 +2394,12 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                     }
                 | stmt[body] modifier_while[mod] expr_value[cond_expr]
                     {
-                        $$ = new_while(p, P3_WHILE_MOD, $cond_expr, $body, &@$, &@mod, NULL, NULL);
+                        $$ = new_while(p, P3_WHILE_MOD, cond(p, $cond_expr), $body, &@$, &@mod, NULL, NULL);
                     /*% ripper: while_mod!($:cond_expr, $:body) %*/
                     }
                 | stmt[body] modifier_until[mod] expr_value[cond_expr]
                     {
-                        $$ = new_while(p, P3_UNTIL_MOD, $cond_expr, $body, &@$, &@mod, NULL, NULL);
+                        $$ = new_while(p, P3_UNTIL_MOD, cond(p, $cond_expr), $body, &@$, &@mod, NULL, NULL);
                     /*% ripper: until_mod!($:cond_expr, $:body) %*/
                     }
                 | stmt[body] modifier_rescue[mod] after_rescue[ctxt] stmt[resbody]
@@ -2452,7 +2454,7 @@ endless_command : command
                     }
                 | keyword_not '\n'? endless_command
                     {
-                        $$ = call_uni_op(p, idNOT, $3, &@$, &@1, NULL, NULL);
+                        $$ = call_uni_op(p, idNOT, method_cond(p, $3), &@$, &@1, NULL, NULL);
                     /*% ripper: unary!(ID2VAL(idNOT), $:3) %*/
                     }
                 ;
@@ -2480,12 +2482,12 @@ expr		: command_call
                     }
                 | keyword_not[not] '\n'? expr[arg]
                     {
-                        $$ = call_uni_op(p, idNOT, $arg, &@$, &@1, NULL, NULL);
+                        $$ = call_uni_op(p, idNOT, method_cond(p, $arg), &@$, &@1, NULL, NULL);
                     /*% ripper: unary!(ID2VAL(idNOT), $:arg) %*/
                     }
                 | '!'[not] command_call[arg]
                     {
-                        $$ = call_uni_op(p, '!', $arg, &@$, &@1, NULL, NULL);
+                        $$ = call_uni_op(p, '!', method_cond(p, $arg), &@$, &@1, NULL, NULL);
                     /*% ripper: unary!(ID2VAL('\'!\''), $:arg) %*/
                     }
                 | arg tASSOC[assoc]
@@ -3055,7 +3057,7 @@ arg		: asgn(arg_rhs)
                     }
                 | '!' arg
                     {
-                        $$ = call_uni_op(p, '!', $2, &@$, &@1, NULL, NULL);
+                        $$ = call_uni_op(p, '!', method_cond(p, $2), &@$, &@1, NULL, NULL);
                     /*% ripper: unary!(ID2VAL('\'!\''), $:2) %*/
                     }
                 | '~' arg
@@ -3112,7 +3114,7 @@ endless_arg	: arg %prec modifier_rescue
                     }
                 | keyword_not '\n'? endless_arg
                     {
-                        $$ = call_uni_op(p, idNOT, $3, &@$, &@1, NULL, NULL);
+                        $$ = call_uni_op(p, idNOT, method_cond(p, $3), &@$, &@1, NULL, NULL);
                     /*% ripper: unary!(ID2VAL(idNOT), $:3) %*/
                     }
                 ;
@@ -3507,12 +3509,12 @@ primary		: inline_primary
                 }
             | keyword_not[kw] '(' expr[arg] rparen
                 {
-                    $$ = call_uni_op(p, idNOT, $arg, &@$, &@kw, &@2, &@rparen);
+                    $$ = call_uni_op(p, idNOT, method_cond(p, $arg), &@$, &@kw, &@2, &@rparen);
                 /*% ripper: unary!(ID2VAL(idNOT), $:arg) %*/
                 }
             | keyword_not[kw] '('[lpar] rparen
                 {
-                    $$ = call_uni_op(p, idNOT, NULL, &@$, &@kw, &@2, &@rparen);
+                    $$ = call_uni_op(p, idNOT, method_cond(p, NULL), &@$, &@kw, &@2, &@rparen);
                 /*% ripper: unary!(ID2VAL(idNOT), Qnil) %*/
                 }
             | fcall[call] brace_block[block]
@@ -3552,14 +3554,14 @@ primary		: inline_primary
               compstmt(stmts)[body]
               k_end[k_end]
                 {
-                    $$ = new_while(p, P3_WHILE, $cond, $body, &@$, &@kw, &@cond, &@k_end);
+                    $$ = new_while(p, P3_WHILE, cond(p, $cond), $body, &@$, &@kw, &@cond, &@k_end);
                 /*% ripper: while!($:cond, $:body) %*/
                 }
             | k_until[kw] expr_value_do[cond]
               compstmt(stmts)[body]
               k_end[k_end]
                 {
-                    $$ = new_while(p, P3_UNTIL, $cond, $body, &@$, &@kw, &@cond, &@k_end);
+                    $$ = new_while(p, P3_UNTIL, cond(p, $cond), $body, &@$, &@kw, &@cond, &@k_end);
                 /*% ripper: until!($:cond, $:body) %*/
                 }
             | k_case[k_case] expr_value[expr] terms?
@@ -9777,8 +9779,6 @@ call_uni_op(struct parser_params *p, ID operator, pm_node_t *value, const YYLTYP
             number->location.length--;
         return value;
     }
-    if (strcmp(op, "not") == 0 || strcmp(op, "!") == 0)
-        p3_predicate(p, value, COND_IN_OP, true);
     pm_call_node_t *n =
         p3_call(q, value, operator == idNOT ? '!' : operator, P3_NONE, loc);
     if (!value && strcmp(op, "not") == 0) {
@@ -10456,7 +10456,7 @@ new_if(struct parser_params *p, enum p3_if_kind kind, pm_node_t *predicate_value
     pm_if_node_t *n = NEW_PM_NODE(if, IF, loc);
     if (kind == P3_ELSIF) n->base.flags |= PM_NODE_FLAG_NEWLINE;
     n->predicate = predicate_value;
-    p3_predicate(p, n->predicate, COND_IN_COND, true);
+    cond0(p, n->predicate, COND_IN_COND, true);
     n->statements = p3_statements(q, p3_from_node(body));
     n->subsequent = tail;
     if (kind == P3_IFOP) {
@@ -10484,7 +10484,7 @@ new_unless(struct parser_params *p, enum p3_unless_kind kind, pm_node_t *predica
     pm_location_t loc = p3_loc(q, location);
     pm_unless_node_t *n = NEW_PM_NODE(unless, UNLESS, loc);
     n->predicate = predicate_value;
-    p3_predicate(p, n->predicate, COND_IN_COND, true);
+    cond0(p, n->predicate, COND_IN_COND, true);
     n->statements = p3_statements(q, p3_from_node(body));
     n->else_clause = (pm_else_node_t *)tail;
     n->unless_keyword_loc = p3_loc(q, keyword);
@@ -13523,7 +13523,7 @@ p3_resolve(const pm_node_t *raw, void *data)
 /* The grammar reduces ranges and regexps before it knows whether they are
  * predicates. These Prism node pairs deliberately have identical layouts. */
 static void
-p3_predicate(struct parser_params *p, pm_node_t *node, enum cond_type type, bool flip_flop)
+cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool flip_flop)
 {
     STATIC_ASSERT(parse3_flip_flop_layout, sizeof(pm_range_node_t) == sizeof(pm_flip_flop_node_t));
     STATIC_ASSERT(parse3_match_layout,
@@ -13547,26 +13547,26 @@ p3_predicate(struct parser_params *p, pm_node_t *node, enum cond_type type, bool
         rb_warn0L(parse3_node_line(p, assigned), "found '= literal' in conditional, should be ==");
     switch (node->type) {
     case PM_PARENTHESES_NODE:
-        p3_predicate(p, ((pm_parentheses_node_t *)node)->body, type, flip_flop);
+        cond0(p, ((pm_parentheses_node_t *)node)->body, type, flip_flop);
         break;
     case PM_STATEMENTS_NODE: {
         pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
         if (body->size)
-            p3_predicate(p, body->nodes[body->size - 1], type, flip_flop && body->size == 1);
+            cond0(p, body->nodes[body->size - 1], type, flip_flop && body->size == 1);
         break;
     }
     case PM_AND_NODE:
-        p3_predicate(p, ((pm_and_node_t *)node)->left, COND_IN_COND, true);
-        p3_predicate(p, ((pm_and_node_t *)node)->right, COND_IN_COND, true);
+        cond0(p, ((pm_and_node_t *)node)->left, COND_IN_COND, true);
+        cond0(p, ((pm_and_node_t *)node)->right, COND_IN_COND, true);
         break;
     case PM_OR_NODE:
-        p3_predicate(p, ((pm_or_node_t *)node)->left, COND_IN_COND, true);
-        p3_predicate(p, ((pm_or_node_t *)node)->right, COND_IN_COND, true);
+        cond0(p, ((pm_or_node_t *)node)->left, COND_IN_COND, true);
+        cond0(p, ((pm_or_node_t *)node)->right, COND_IN_COND, true);
         break;
     case PM_RANGE_NODE:
         if (flip_flop) {
-            p3_predicate(p, ((pm_range_node_t *)node)->left, COND_IN_FF, false);
-            p3_predicate(p, ((pm_range_node_t *)node)->right, COND_IN_FF, false);
+            cond0(p, ((pm_range_node_t *)node)->left, COND_IN_FF, false);
+            cond0(p, ((pm_range_node_t *)node)->right, COND_IN_FF, false);
             node->type = PM_FLIP_FLOP_NODE;
         }
         break;
@@ -13603,6 +13603,22 @@ p3_predicate(struct parser_params *p, pm_node_t *node, enum cond_type type, bool
     default:
         break;
     }
+}
+
+static pm_node_t *
+cond(struct parser_params *p, pm_node_t *node)
+{
+    if (node == 0) return 0;
+    cond0(p, node, COND_IN_COND, true);
+    return node;
+}
+
+static pm_node_t *
+method_cond(struct parser_params *p, pm_node_t *node)
+{
+    if (node == 0) return 0;
+    cond0(p, node, COND_IN_OP, true);
+    return node;
 }
 
 static pm_node_t *
@@ -15004,7 +15020,6 @@ new_while(struct parser_params *p, enum p3_while_kind kind, pm_node_t *predicate
     if (until)
         n->base.type = PM_UNTIL_NODE;
     n->predicate = predicate_value;
-    p3_predicate(p, n->predicate, COND_IN_COND, true);
     n->statements = p3_statements(q, p3_from_node(body));
     n->while_keyword_loc = p3_loc(q, keyword);
     n->do_keyword_loc = p3_loc(q, do_keyword);
