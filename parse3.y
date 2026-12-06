@@ -141,6 +141,10 @@ struct p3_segment_list { struct p3_string_segment *values; uint32_t size, capaci
 struct p3_token_list { struct p3_token **values; uint32_t size, capacity; bool unordered; };
 struct p3_context;
 struct pattern_table { st_table *table; struct pattern_table *next; };
+struct case_labels {
+    st_table *table;
+    struct case_labels *prev;
+};
 struct p3_delimiter { pm_node_t *node; pm_location_t opening, closing; struct p3_delimiter *next; };
 #define P3_NONE ((p3_value_t){0})
 static inline bool p3_none_p(p3_value_t v) { return v.kind == P3_ABSENT; }
@@ -665,7 +669,7 @@ struct parser_params {
     VALUE ruby_sourcefile_string;
     rb_encoding *enc;
     token_info *token_info;
-    st_table *case_labels;
+    struct case_labels *case_labels;
 
     VALUE debug_buffer;
     VALUE debug_output;
@@ -1045,6 +1049,7 @@ static pm_node_t *command_add_block(struct parser_params *p, pm_node_t *call, pm
 static pm_parameters_node_t *new_args(struct parser_params *, struct p3_sequence *, struct p3_sequence *, pm_node_t *, struct p3_sequence *, pm_parameters_node_t *, const YYLTYPE *);
 static pm_parameters_node_t *new_args_tail(struct parser_params *p, struct p3_sequence *keywords, pm_node_t *kwrest, pm_node_t *block, const YYLTYPE *location);
 static pm_node_t *new_kw_arg(struct parser_params *p, ID name, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *name_location);
+static void check_literal_when(struct parser_params *p, pm_node_t *arg, const YYLTYPE *loc);
 
 static pm_node_t *negate_lit(struct parser_params *p, pm_node_t *node, const YYLTYPE *loc);
 
@@ -1150,6 +1155,30 @@ static int lvar_defined(struct parser_params *p, ID id);
 
 #define CHECK_LITERAL_WHEN (st_table *)1
 #define CASE_LABELS_ENABLED_P(case_labels) (case_labels && case_labels != CHECK_LITERAL_WHEN)
+
+static struct case_labels *
+push_case_labels(struct parser_params *p, st_table *table)
+{
+    struct case_labels *labels = PM_ARENA_ALLOC(p->prism->arena, struct case_labels);
+    labels->table = table;
+    labels->prev = p->case_labels;
+    return p->case_labels = labels;
+}
+
+static void
+pop_case_labels(struct parser_params *p, struct case_labels *labels)
+{
+    RUBY_ASSERT(p->case_labels == labels);
+    if (CASE_LABELS_ENABLED_P(labels->table)) st_free_table(labels->table);
+    p->case_labels = labels->prev;
+}
+
+static void
+clear_case_labels(struct parser_params *p)
+{
+    /* A callback can leave yyparse without running the labels destructors. */
+    while (p->case_labels) pop_case_labels(p, p->case_labels);
+}
 
 #define yytnamerr(yyres, yystr) (YYSIZE_T)rb_yytnamerr(p, yyres, yystr)
 RUBY_FUNC_EXPORTED size_t rb_yytnamerr(struct parser_params *p, char *yyres, const char *yystr);
@@ -1745,7 +1774,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 } allow_exits
 
 %destructor {
-    if (CASE_LABELS_ENABLED_P($$)) st_free_table($$);
+    pop_case_labels(p, $$);
 } <labels>
 
 
@@ -1773,7 +1802,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     ID id;
     int num;
     st_table *tbl;
-    st_table *labels;
+    struct case_labels *labels;
     const struct vtable *vars;
     struct rb_strterm_struct *strterm;
     struct lex_context ctxt;
@@ -3579,27 +3608,23 @@ primary		: inline_primary
                 }
             | k_case[k_case] expr_value[expr] terms?
                 {
-                    $$ = p->case_labels;
-                    p->case_labels = CHECK_LITERAL_WHEN;
+                    $$ = push_case_labels(p, CHECK_LITERAL_WHEN);
                 }[labels]<labels>
               case_body[body]
               k_end[k_end]
                 {
-                    if (CASE_LABELS_ENABLED_P(p->case_labels)) st_free_table(p->case_labels);
-                    p->case_labels = $labels;
+                    pop_case_labels(p, $labels);
                     $$ = new_case(p, $expr, $body, &@$, &@k_case, &@k_end);
                 /*% ripper: case!($:expr, $:body) %*/
                 }
             | k_case[k_case] terms?
                 {
-                    $$ = p->case_labels;
-                    p->case_labels = 0;
+                    $$ = push_case_labels(p, 0);
                 }[labels]<labels>
               case_body[body]
               k_end[k_end]
                 {
-                    if (CASE_LABELS_ENABLED_P(p->case_labels)) st_free_table(p->case_labels);
-                    p->case_labels = $labels;
+                    pop_case_labels(p, $labels);
                     $$ = new_case(p, NULL, $body, &@$, &@k_case, &@k_end);
                 /*% ripper: case!(Qnil, $:body) %*/
                 }
@@ -4290,6 +4315,7 @@ do_body 	:   {
 
 case_args	: arg_value
                     {
+                        check_literal_when(p, $arg_value, &@arg_value);
                         $$ = list_append(p, new_list(p, &@$), p3_from_node($arg_value), &@$);
                     /*% ripper: args_add!(args_new!, $:arg_value) %*/
                     }
@@ -4300,6 +4326,7 @@ case_args	: arg_value
                     }
                 | case_args[non_last_args] ',' arg_value
                     {
+                        check_literal_when(p, $arg_value, &@arg_value);
                         $$ = list_append(p, $non_last_args, p3_from_node($arg_value), &@$);
                     /*% ripper: args_add!($:non_last_args, $:arg_value) %*/
                     }
@@ -9945,30 +9972,6 @@ new_kw_arg(struct parser_params *p, ID name, pm_node_t *value,
     return &node->base;
 }
 
-static bool parse3_literal_equal(struct parser_params *p, const pm_node_t *left, const pm_node_t *right);
-
-static void
-check_literal_when(struct parser_params *p, const pm_node_list_t *conditions)
-{
-    pm_node_list_t literals = {0};
-    for (uint32_t i = 0; i < conditions->size; i++) {
-        if (conditions->nodes[i]->type != PM_WHEN_NODE) continue;
-        pm_node_list_t *args = &((pm_when_node_t *)conditions->nodes[i])->conditions;
-        for (uint32_t j = 0; j < args->size; j++) {
-            pm_node_t *arg = args->nodes[j];
-            bool duplicate = false;
-            for (uint32_t k = 0; k < literals.size; k++) {
-                if (!parse3_literal_equal(p, arg, literals.nodes[k])) continue;
-                rb_warning2("'when' clause on line %d duplicates 'when' clause on line %d and is ignored",
-                            WARN_I(parse3_node_line(p, arg)), WARN_I(parse3_node_line(p, literals.nodes[k])));
-                duplicate = true;
-                break;
-            }
-            if (!duplicate) pm_node_list_append(p->prism->arena, &literals, arg);
-        }
-    }
-}
-
 static int
 id_is_var(struct parser_params *p, ID id)
 {
@@ -10827,6 +10830,51 @@ parse3_literal_hash(st_data_t value)
 static const struct st_hash_type parse3_literal_type = {
     parse3_literal_cmp, parse3_literal_hash
 };
+
+static int
+nd_type_st_key_enable_p(const pm_node_t *node)
+{
+    switch (node->type) {
+      case PM_INTEGER_NODE:
+      case PM_FLOAT_NODE:
+      case PM_RATIONAL_NODE:
+      case PM_IMAGINARY_NODE:
+      case PM_STRING_NODE:
+      case PM_SYMBOL_NODE:
+      case PM_REGULAR_EXPRESSION_NODE:
+      case PM_SOURCE_LINE_NODE:
+      case PM_SOURCE_FILE_NODE:
+      case PM_SOURCE_ENCODING_NODE:
+        return true;
+      default:
+        return false;
+    }
+}
+
+static void
+check_literal_when(struct parser_params *p, pm_node_t *arg, const YYLTYPE *loc)
+{
+    /* See https://bugs.ruby-lang.org/issues/20331 for discussion about what is warned. */
+    if (!arg || !p->case_labels || !p->case_labels->table) return;
+    if (!nd_type_st_key_enable_p(arg)) return;
+
+    struct case_labels *labels = p->case_labels;
+    struct parse3_literal_key key = {p, arg, 0};
+    if (labels->table == CHECK_LITERAL_WHEN) {
+        labels->table = st_init_table(&parse3_literal_type);
+    }
+    else {
+        st_data_t line;
+        if (st_lookup(labels->table, (st_data_t)&key, &line)) {
+            rb_warning2("'when' clause on line %d duplicates 'when' clause on line %d and is ignored",
+                        WARN_I(parse3_node_line(p, arg)), WARN_I((int)line));
+            return;
+        }
+    }
+    struct parse3_literal_key *stored_key = PM_ARENA_ALLOC(p->prism->arena, struct parse3_literal_key);
+    *stored_key = key;
+    st_insert(labels->table, (st_data_t)stored_key, (st_data_t)p->ruby_sourceline);
+}
 
 /* A literal hash splat contributes its keys to the containing hash. */
 static void
@@ -11845,6 +11893,7 @@ parse3_ripper_free_ast(VALUE pointer)
         for (struct pattern_table *entry = q->pattern_key_tables; entry; entry = entry->next)
             st_free_table(entry->table);
         p->pktbl = NULL;
+        clear_case_labels(p);
         pm_parser_free(q->parser);
         pm_arena_free(q->arena);
         pm_options_free((pm_options_t *)q->options);
@@ -11892,11 +11941,8 @@ rb_ruby_parser_free(void *ptr)
         for (struct pattern_table *entry = p->prism->pattern_key_tables; entry; entry = entry->next)
             st_free_table(entry->table);
     }
+    clear_case_labels(p);
 #endif
-
-    if (CASE_LABELS_ENABLED_P(p->case_labels)) {
-        st_free_table(p->case_labels);
-    }
 
     while (p->strterms) {
         struct strterm_entry *entry = p->strterms;
@@ -15777,7 +15823,6 @@ new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *cond
     pm_node_t *tail = p3_node(branch);
     if (tail)
         pm_node_list_append(q->arena, &conditions, tail);
-    check_literal_when(p, &conditions);
     bool pattern = false;
     pm_else_node_t *otherwise = NULL;
     pm_node_list_t kept = {0};
