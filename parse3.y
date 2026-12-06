@@ -1868,7 +1868,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <ctxt> lex_ctxt begin_defined k_class k_module k_END k_rescue k_ensure after_rescue
 %type <ctxt> p_in_kwarg p_alt_begin
 %type <tbl>  p_lparen p_lbracket p_pktbl p_pvtbl
-%type <num>  max_numparam
+%type <num>  max_numparam term terms
 %type <id>   it_id
 %token END_OF_INPUT 0	"end-of-input"
 %token <id> '.'
@@ -2249,7 +2249,7 @@ top_stmts	: none
                     }
                 | top_stmts terms top_stmt
                     {
-                        $$ = block_append(p, $1, newline_node($3), &@$, $<num>2);
+                        $$ = block_append(p, $1, newline_node($3), &@$, $2);
                     /*% ripper: stmts_add!($:1, $:3) %*/
                     }
                 ;
@@ -2319,7 +2319,7 @@ stmts		: none
                     }
                 | stmts terms stmt_or_begin
                     {
-                        $$ = block_append(p, $1, newline_node($3), &@$, $<num>2);
+                        $$ = block_append(p, $1, newline_node($3), &@$, $2);
                     /*% ripper: stmts_add!($:1, $:3) %*/
                     }
                 ;
@@ -5564,17 +5564,17 @@ term		: ';'
                         if (p->ctxt.in_defined) {
                             p->ctxt.has_trailing_semicolon = 1;
                         }
-                        $<num>$ = 1;
+                        $$ = 1;
                     }
                 | '\n'
                     {
                         token_flush(p);
-                        $<num>$ = 0;
+                        $$ = 0;
                     }
                 ;
 
 terms		: term
-                | terms ';' {$<num>$ = 1;}
+                | terms ';' {$$ = 1;}
                 ;
 
 none		: /* none */
