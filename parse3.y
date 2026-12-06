@@ -1365,6 +1365,19 @@ restore_block_exit(struct parser_params *p, struct block_exits *exits)
 }
 
 static void
+exit_error(struct parser_params *p, const YYLTYPE *loc, const char *message)
+{
+#ifdef RIPPER
+    yyerror1(loc, message);
+#else
+    /* Collect this error without skipping checks after yyparse. */
+    bool error_p = p->error_p;
+    parse3_error_at(p, *loc, message);
+    p->error_p = error_p;
+#endif
+}
+
+static void
 clear_block_exit(struct parser_params *p, bool error)
 {
     struct block_exits *exits = p->exits;
@@ -1387,13 +1400,11 @@ clear_block_exit(struct parser_params *p, bool error)
                 break;
             }
 #ifdef RIPPER
-            yyerror1(&e->location, message);
+            const YYLTYPE *location = &e->location;
 #else
-            /* Collect this error without skipping checks after yyparse. */
-            bool error_p = p->error_p;
-            parse3_error_at(p, e->node->location, message);
-            p->error_p = error_p;
+            const YYLTYPE *location = &e->node->location;
 #endif
+            exit_error(p, location, message);
         }
     }
     exits->head = 0;
@@ -4093,7 +4104,8 @@ k_next_arg	: keyword_next
 
 k_yield 	: keyword_yield
                     {
-
+                        if (!p->ctxt.in_defined && !p->ctxt.in_def && !ifdef_ripper(0, p->prism->options->scopes_count))
+                            exit_error(p, &@1, "Invalid yield");
                     }
                 ;
 
@@ -14317,7 +14329,6 @@ value_expr(struct parser_params *p, pm_node_t *node)
 struct p3_exits {
     bool return_allowed, retry_allowed, in_method;
     struct parser_params *parser;
-    bool in_defined;
 };
 static pm_visit_result_t
 p3_check_exits(const pm_node_t *node, void *opaque)
@@ -14325,7 +14336,6 @@ p3_check_exits(const pm_node_t *node, void *opaque)
     struct p3_exits state = *(struct p3_exits *)opaque;
     switch (node->type) {
       case PM_DEFINED_NODE:
-        state.in_defined = true;
         state.retry_allowed = true;
         break;
       case PM_CLASS_NODE:
@@ -14357,10 +14367,6 @@ p3_check_exits(const pm_node_t *node, void *opaque)
       case PM_RETURN_NODE:
         if (!state.return_allowed)
             parse3_error_at(state.parser, node->location, "Invalid return in class/module body");
-        break;
-      case PM_YIELD_NODE:
-        if (!state.in_method && !state.in_defined && !state.parser->prism->options->scopes_count)
-            parse3_error_at(state.parser, node->location, "Invalid yield");
         break;
       case PM_RETRY_NODE:
         if (!state.retry_allowed)
