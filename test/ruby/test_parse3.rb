@@ -169,6 +169,31 @@ class TestParse3 < Test::Unit::TestCase
     end
   end
 
+  def test_endless_method_line_events
+    assert_separately(['--parser=parse3.y'], <<~'RUBY')
+      source = <<~'SOURCE'
+        def endless = 0
+        def self.singleton_endless =
+          0
+        def regular; 0; end
+        def explicit_begin = begin
+          puts :first
+          puts :second
+        end
+      SOURCE
+
+      iseq = RubyVM::InstructionSequence.compile(source)
+      assert_equal [[1, :line], [2, :line], [4, :line], [5, :line]], iseq.trace_points
+
+      methods = {}
+      iseq.each_child { |child| methods[child.label] = child.trace_points }
+      assert_equal [[1, :call], [1, :return]], methods.fetch('endless')
+      assert_equal [[2, :call], [3, :return]], methods.fetch('singleton_endless')
+      assert_equal [[4, :call], [4, :line], [4, :return]], methods.fetch('regular')
+      assert_equal [[5, :call], [6, :line], [7, :line], [8, :return]], methods.fetch('explicit_begin')
+    RUBY
+  end
+
   def test_locations
     ["\n# comment\na = 1\na + 2\n", ";;1;;2;\n", "a = 1\r\na + 2\r\n",
      "foo(\n1,\n2\n)\n", "#!/usr/bin/ruby\n1\n"].each do |source|

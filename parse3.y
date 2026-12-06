@@ -12849,7 +12849,7 @@ p3_list(struct parse3_data *q, p3_value_t value)
 }
 
 static pm_statements_node_t *
-p3_statements(struct parse3_data *q, p3_value_t value)
+p3_statements_with_newline(struct parse3_data *q, p3_value_t value, bool newline)
 {
     pm_node_t *node = p3_node(value);
     if (node && node->type == PM_STATEMENTS_NODE)
@@ -12860,9 +12860,17 @@ p3_statements(struct parse3_data *q, p3_value_t value)
     pm_statements_node_t *stmts =
         NEW_PM_NODE(statements, STATEMENTS, p3_join(body.nodes[0]->location, body.nodes[body.size - 1]->location));
     stmts->body = body;
-    for (uint32_t i = 0; i < body.size; i++)
-        body.nodes[i]->flags |= PM_NODE_FLAG_NEWLINE;
+    if (newline) {
+        for (uint32_t i = 0; i < body.size; i++)
+            body.nodes[i]->flags |= PM_NODE_FLAG_NEWLINE;
+    }
     return stmts;
+}
+
+static pm_statements_node_t *
+p3_statements(struct parse3_data *q, p3_value_t value)
+{
+    return p3_statements_with_newline(q, value, true);
 }
 
 static pm_arguments_node_t *
@@ -15680,7 +15688,8 @@ new_defn(struct parser_params *p, struct def_head *head, pm_parameters_node_t *p
     node->operator_loc = head->operator_loc;
     node->parameters = parameters;
     if (p3_empty_parameters(node->parameters)) node->parameters = NULL;
-    node->body = body && body->type == PM_BEGIN_NODE ? body : (pm_node_t *)p3_statements(q, p3_from_node(body));
+    node->body = body && body->type == PM_BEGIN_NODE ? body :
+        (pm_node_t *)p3_statements_with_newline(q, p3_from_node(body), !endless);
     node->def_keyword_loc = head->keyword_loc;
     node->end_keyword_loc = endless ? (pm_location_t){0} : *ending;
     set_body_end(node->body, loc, node->end_keyword_loc);
