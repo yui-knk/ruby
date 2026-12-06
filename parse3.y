@@ -10405,21 +10405,32 @@ void_expr(struct parser_params *p, pm_node_t *node)
     switch (node->type) {
       case PM_PARENTHESES_NODE: {
         pm_node_t *body = ((pm_parentheses_node_t *)node)->body;
-        /* parse.y does not warn for a parenthesized NODE_BLOCK. */
-        if (body && body->type == PM_STATEMENTS_NODE && ((pm_statements_node_t *)body)->body.size > 1)
+        if (!body || body->type != PM_STATEMENTS_NODE)
             return;
-        void_expr(p, body);
-        return;
+        pm_node_list_t *statements = &((pm_statements_node_t *)body)->body;
+        /* A leading semicolon accounts for an empty statement in parse.y. */
+        if (statements->size != 1 || (body->flags & PM_STATEMENTS_FLAGS_LEADING_SEMICOLON))
+            return;
+        /* Inspect one level of parentheses without unwrapping a begin. */
+        node = statements->nodes[0];
+        break;
       }
       case PM_STATEMENTS_NODE: {
         pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
         if (body->size) void_expr(p, body->nodes[body->size - 1]);
         return;
       }
-      case PM_BEGIN_NODE:
-        if (!((pm_begin_node_t *)node)->rescue_clause && !((pm_begin_node_t *)node)->ensure_clause)
-            void_expr(p, (pm_node_t *)((pm_begin_node_t *)node)->statements);
+      case PM_BEGIN_NODE: {
+        pm_begin_node_t *begin = (pm_begin_node_t *)node;
+        if (!begin->rescue_clause && !begin->else_clause && !begin->ensure_clause)
+            void_expr(p, (pm_node_t *)begin->statements);
         return;
+      }
+      default:
+        break;
+    }
+
+    switch (node->type) {
       case PM_CALL_NODE: {
         pm_call_node_t *call = (pm_call_node_t *)node;
         if (!call->receiver || call->call_operator_loc.length || call->opening_loc.length) break;
