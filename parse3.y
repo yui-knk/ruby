@@ -11735,7 +11735,9 @@ rb_ruby_parser_mark(void *ptr)
     struct parser_params *p = (struct parser_params*)ptr;
 
     rb_gc_mark(p->ruby_sourcefile_string);
-#ifdef RIPPER
+#ifndef RIPPER
+    /* Native parse data is marked by p3_mark. */
+#else
     rb_gc_mark(p->value);
     rb_gc_mark(p->result);
     rb_gc_mark(p->parsing_thread);
