@@ -14247,41 +14247,67 @@ p3_match_write(struct parser_params *p, pm_call_node_t *call, const pm_regexp_ma
     return node->targets.size ? &node->base : &call->base;
 }
 
+static pm_node_t *value_expr_check(struct parser_params *p, pm_node_t *node);
+
+static void
+mark_lvar_used(struct parser_params *p, const pm_local_variable_write_node_t *node)
+{
+    if (!p || !p->lvtbl->used)
+        return;
+    const pm_constant_t *constant = pm_parser_constant_at(p->prism->parser, pm_constant_id_index(node->name));
+    ID id = rb_check_id_cstr((const char *)pm_constant_start(constant), pm_constant_length(constant), p->enc);
+    if (!id)
+        return;
+
+    ID *used = NULL;
+    if (!dyna_in_block(p) || !dvar_defined_ref(p, id, &used))
+        local_id_ref(p, id, &used);
+    if (used) *used |= LVAR_USED;
+}
+
+static pm_node_t *
+value_expr_check_body(struct parser_params *p, pm_begin_node_t *node)
+{
+    pm_node_t *invalid = value_expr_check(p, (pm_node_t *)node->statements);
+    if (!node->rescue_clause)
+        return invalid;
+    if (!invalid && !node->else_clause)
+        return NULL;
+    for (pm_rescue_node_t *clause = node->rescue_clause; clause; clause = clause->subsequent) {
+        pm_node_t *next = value_expr_check(p, (pm_node_t *)clause->statements);
+        if (!next)
+            return NULL;
+        if (!invalid)
+            invalid = next;
+    }
+    if (node->else_clause)
+        return value_expr_check(p, (pm_node_t *)node->else_clause) ? invalid : NULL;
+    return invalid;
+}
+
 /* Preserve value-expression checks using the directly constructed Prism tree. */
 static pm_node_t *
-value_expr_check(pm_node_t *node)
+value_expr_check(struct parser_params *p, pm_node_t *node)
 {
     if (!node)
         return NULL;
     switch (node->type) {
       case PM_BEGIN_NODE: {
         pm_begin_node_t *n = (pm_begin_node_t *)node;
+        pm_node_t *invalid = value_expr_check_body(p, n);
         if (n->ensure_clause) {
-            pm_node_t *ensure = value_expr_check((pm_node_t *)n->ensure_clause->statements);
+            /* Preserve the ensure diagnostic. A void head stops local-use recording. */
+            pm_node_t *ensure = value_expr_check(invalid ? NULL : p, (pm_node_t *)n->ensure_clause->statements);
             if (ensure)
                 return ensure;
         }
-        pm_node_t *invalid = value_expr_check((pm_node_t *)n->statements);
-        if (!n->rescue_clause)
-            return invalid;
-        if (!invalid && !n->else_clause)
-            return NULL;
-        for (pm_rescue_node_t *clause = n->rescue_clause; clause; clause = clause->subsequent) {
-            pm_node_t *next = value_expr_check((pm_node_t *)clause->statements);
-            if (!next)
-                return NULL;
-            if (!invalid)
-                invalid = next;
-        }
-        if (n->else_clause)
-            return value_expr_check((pm_node_t *)n->else_clause) ? invalid : NULL;
         return invalid;
       }
       case PM_RESCUE_MODIFIER_NODE: {
         /* void only if both children are void */
         pm_rescue_modifier_node_t *rescue = (pm_rescue_modifier_node_t *)node;
-        pm_node_t *invalid = value_expr_check(rescue->expression);
-        return invalid && value_expr_check(rescue->rescue_expression) ? invalid : NULL;
+        pm_node_t *invalid = value_expr_check(p, rescue->expression);
+        return invalid && value_expr_check(p, rescue->rescue_expression) ? invalid : NULL;
       }
       case PM_RETURN_NODE:
       case PM_BREAK_NODE:
@@ -14299,13 +14325,13 @@ value_expr_check(pm_node_t *node)
             pm_statements_node_t *statements = condition->type == PM_WHEN_NODE
                                                    ? ((pm_when_node_t *)condition)->statements
                                                    : ((pm_in_node_t *)condition)->statements;
-            pm_node_t *vn = value_expr_check((pm_node_t *)statements);
+            pm_node_t *vn = value_expr_check(p, (pm_node_t *)statements);
             if (!vn)
                 return NULL;
             if (!void_node)
                 void_node = vn;
         }
-        pm_node_t *vn = value_expr_check((pm_node_t *)n->else_clause);
+        pm_node_t *vn = value_expr_check(p, (pm_node_t *)n->else_clause);
         if (!vn)
             return NULL;
         return void_node ? void_node : vn;
@@ -14313,26 +14339,33 @@ value_expr_check(pm_node_t *node)
       case PM_STATEMENTS_NODE: {
         pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
         for (uint32_t i = 0; i < body->size; i++) {
-            pm_node_t *invalid = value_expr_check(body->nodes[i]);
+            pm_node_t *invalid = value_expr_check(p, body->nodes[i]);
             if (invalid)
                 return invalid;
         }
         return NULL;
       }
       case PM_PARENTHESES_NODE:
-        return value_expr_check(((pm_parentheses_node_t *)node)->body);
+        return value_expr_check(p, ((pm_parentheses_node_t *)node)->body);
       case PM_ELSE_NODE:
-        return value_expr_check((pm_node_t *)((pm_else_node_t *)node)->statements);
+        return value_expr_check(p, (pm_node_t *)((pm_else_node_t *)node)->statements);
       case PM_IF_NODE: {
         pm_if_node_t *n = (pm_if_node_t *)node;
-        pm_node_t *left = value_expr_check((pm_node_t *)n->statements);
-        return left && value_expr_check(n->subsequent) ? left : NULL;
+        if (!n->subsequent)
+            return NULL;
+        pm_node_t *left = value_expr_check(p, (pm_node_t *)n->statements);
+        return left && value_expr_check(p, n->subsequent) ? left : NULL;
       }
       case PM_UNLESS_NODE: {
         pm_unless_node_t *n = (pm_unless_node_t *)node;
-        pm_node_t *left = value_expr_check((pm_node_t *)n->statements);
-        return left && value_expr_check((pm_node_t *)n->else_clause) ? left : NULL;
+        if (!n->else_clause)
+            return NULL;
+        pm_node_t *left = value_expr_check(p, (pm_node_t *)n->statements);
+        return left && value_expr_check(p, (pm_node_t *)n->else_clause) ? left : NULL;
       }
+      case PM_LOCAL_VARIABLE_WRITE_NODE:
+        mark_lvar_used(p, (pm_local_variable_write_node_t *)node);
+        return NULL;
       default:
         return NULL;
     }
@@ -14341,7 +14374,7 @@ value_expr_check(pm_node_t *node)
 static int
 value_expr(struct parser_params *p, pm_node_t *node)
 {
-    pm_node_t *void_node = value_expr_check(node);
+    pm_node_t *void_node = value_expr_check(p, node);
     if (void_node) {
 #ifdef RIPPER
         yyerror1(&void_node->location, "void value expression");
