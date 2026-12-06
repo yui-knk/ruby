@@ -11070,6 +11070,8 @@ pattern_has_capture(struct parser_params *p, pm_node_t *node)
       case PM_CAPTURE_PATTERN_NODE:
         return pattern_has_capture(p, ((pm_capture_pattern_node_t *)node)->value) ||
                pattern_has_capture(p, (pm_node_t *)((pm_capture_pattern_node_t *)node)->target);
+      case PM_PARENTHESES_NODE:
+        return pattern_has_capture(p, ((pm_parentheses_node_t *)node)->body);
       case PM_ALTERNATION_PATTERN_NODE:
         return pattern_has_capture(p, ((pm_alternation_pattern_node_t *)node)->left) ||
                pattern_has_capture(p, ((pm_alternation_pattern_node_t *)node)->right);
