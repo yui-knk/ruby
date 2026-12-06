@@ -1055,6 +1055,9 @@ static VALUE parse3_backref_error(struct parser_params *p, pm_node_t *node);
 static pm_node_t *node_assign(struct parser_params *p, p3_value_t lhs, p3_value_t rhs, enum rb_parser_shareability shareability, const YYLTYPE *location, const YYLTYPE *operator);
 
 static pm_node_t *new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_node_t *rhs, enum rb_parser_shareability shareability, const YYLTYPE *location, const YYLTYPE *operator_location);
+static void aryset_check(struct parser_params *p, pm_arguments_node_t *args, const YYLTYPE *loc);
+static pm_node_t *new_ary_op_assign(struct parser_params *p, pm_node_t *ary, struct p3_sequence *args, ID op, pm_node_t *rhs, const YYLTYPE *loc, const YYLTYPE *opening_loc, const YYLTYPE *closing_loc, const YYLTYPE *binary_operator_loc);
+static pm_node_t *new_attr_op_assign(struct parser_params *p, pm_node_t *lhs, ID atype, ID attr, ID op, pm_node_t *rhs, const YYLTYPE *loc, const YYLTYPE *call_operator_loc, const YYLTYPE *message_loc, const YYLTYPE *binary_operator_loc);
 static pm_node_t *new_bodystmt(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_value, pm_node_t *otherwise_value, pm_node_t *ensure, const YYLTYPE *location, const YYLTYPE *else_keyword);
 
 static pm_node_t *const_decl(struct parser_params *p, pm_node_t *node, const YYLTYPE *location);
@@ -2166,22 +2169,22 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                     }
                 | primary_value '['[lbracket] opt_call_args rbracket tOP_ASGN lex_ctxt rhs
                     {
-                        $$ = new_op_assign(p, new_aref(p, P3_AREF_FIELD, $primary_value, $opt_call_args, &@$, &@2, &@4), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
+                        $$ = new_ary_op_assign(p, $primary_value, $opt_call_args, $tOP_ASGN, $rhs, &@$, &@lbracket, &@rbracket, &@tOP_ASGN);
                     /*% ripper: opassign!(aref_field!($:primary_value, $:opt_call_args), $:tOP_ASGN, $:rhs) %*/
                     }
                 | primary_value call_op tIDENTIFIER tOP_ASGN lex_ctxt rhs
                     {
-                        $$ = new_op_assign(p, new_field(p, $primary_value, $call_op, $tIDENTIFIER, &@$, &@call_op, &@tIDENTIFIER), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
+                        $$ = new_attr_op_assign(p, $primary_value, $call_op, $tIDENTIFIER, $tOP_ASGN, $rhs, &@$, &@call_op, &@tIDENTIFIER, &@tOP_ASGN);
                     /*% ripper: opassign!(field!($:primary_value, $:call_op, $:tIDENTIFIER), $:tOP_ASGN, $:rhs) %*/
                     }
                 | primary_value call_op tCONSTANT tOP_ASGN lex_ctxt rhs
                     {
-                        $$ = new_op_assign(p, new_field(p, $primary_value, $call_op, $tCONSTANT, &@$, &@call_op, &@tCONSTANT), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
+                        $$ = new_attr_op_assign(p, $primary_value, $call_op, $tCONSTANT, $tOP_ASGN, $rhs, &@$, &@call_op, &@tCONSTANT, &@tOP_ASGN);
                     /*% ripper: opassign!(field!($:primary_value, $:call_op, $:tCONSTANT), $:tOP_ASGN, $:rhs) %*/
                     }
                 | primary_value tCOLON2 tIDENTIFIER tOP_ASGN lex_ctxt rhs
                     {
-                        $$ = new_op_assign(p, new_field(p, $primary_value, $tCOLON2, $tIDENTIFIER, &@$, &@tCOLON2, &@tIDENTIFIER), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
+                        $$ = new_attr_op_assign(p, $primary_value, idCOLON2, $tIDENTIFIER, $tOP_ASGN, $rhs, &@$, &@tCOLON2, &@tIDENTIFIER, &@tOP_ASGN);
                     /*% ripper: opassign!(field!($:primary_value, $:tCOLON2, $:tIDENTIFIER), $:tOP_ASGN, $:rhs) %*/
                     }
                 | primary_value tCOLON2 tCONSTANT tOP_ASGN lex_ctxt rhs
@@ -11174,90 +11177,6 @@ new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_nod
             return p3_shareable(p, (pm_node_t *)n, shareability);
         }
       }
-      case PM_INDEX_TARGET_NODE: {
-        pm_index_target_node_t *t = (pm_index_target_node_t *)target;
-        if (conjunction) {
-            pm_index_and_write_node_t *n = NEW_PM_NODE(index_and_write, INDEX_AND_WRITE, loc);
-            n->receiver = t->receiver;
-            n->base.flags |= t->base.flags & (PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY | PM_CALL_NODE_FLAGS_SAFE_NAVIGATION);
-            n->opening_loc = t->opening_loc;
-            n->closing_loc = t->closing_loc;
-            n->arguments = t->arguments;
-            n->block = t->block;
-            n->value = value;
-            n->operator_loc = op_loc;
-            return p3_shareable(p, (pm_node_t *)n, shareability);
-        }
-        if (disjunction) {
-            pm_index_or_write_node_t *n = NEW_PM_NODE(index_or_write, INDEX_OR_WRITE, loc);
-            n->receiver = t->receiver;
-            n->base.flags |= t->base.flags & (PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY | PM_CALL_NODE_FLAGS_SAFE_NAVIGATION);
-            n->opening_loc = t->opening_loc;
-            n->closing_loc = t->closing_loc;
-            n->arguments = t->arguments;
-            n->block = t->block;
-            n->value = value;
-            n->operator_loc = op_loc;
-            return p3_shareable(p, (pm_node_t *)n, shareability);
-        }
-        {
-            pm_index_operator_write_node_t *n = NEW_PM_NODE(index_operator_write, INDEX_OPERATOR_WRITE, loc);
-            n->receiver = t->receiver;
-            n->base.flags |= t->base.flags & (PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY | PM_CALL_NODE_FLAGS_SAFE_NAVIGATION);
-            n->opening_loc = t->opening_loc;
-            n->closing_loc = t->closing_loc;
-            n->arguments = t->arguments;
-            n->block = t->block;
-            n->value = value;
-            n->binary_operator = binary;
-            n->binary_operator_loc = op_loc;
-            return p3_shareable(p, (pm_node_t *)n, shareability);
-        }
-      }
-      case PM_CALL_TARGET_NODE: {
-        pm_call_target_node_t *t = (pm_call_target_node_t *)target;
-        const pm_constant_t *c = pm_parser_constant_at(q->parser, pm_constant_id_index(t->name));
-        p3_value_t name = p3_text_new(q, (const char *)pm_constant_start(c), pm_constant_length(c));
-        p3_text_cat(q, name, "=");
-        pm_constant_id_t setter = p3_text_name(q, name);
-        if (conjunction) {
-            pm_call_and_write_node_t *n = NEW_PM_NODE(call_and_write, CALL_AND_WRITE, loc);
-            n->receiver = t->receiver;
-            n->base.flags = t->base.flags;
-            n->call_operator_loc = t->call_operator_loc;
-            n->message_loc = t->message_loc;
-            n->read_name = t->name;
-            n->write_name = setter;
-            n->value = value;
-            n->operator_loc = op_loc;
-            return p3_shareable(p, (pm_node_t *)n, shareability);
-        }
-        if (disjunction) {
-            pm_call_or_write_node_t *n = NEW_PM_NODE(call_or_write, CALL_OR_WRITE, loc);
-            n->receiver = t->receiver;
-            n->base.flags = t->base.flags;
-            n->call_operator_loc = t->call_operator_loc;
-            n->message_loc = t->message_loc;
-            n->read_name = t->name;
-            n->write_name = setter;
-            n->value = value;
-            n->operator_loc = op_loc;
-            return p3_shareable(p, (pm_node_t *)n, shareability);
-        }
-        {
-            pm_call_operator_write_node_t *n = NEW_PM_NODE(call_operator_write, CALL_OPERATOR_WRITE, loc);
-            n->receiver = t->receiver;
-            n->base.flags = t->base.flags;
-            n->call_operator_loc = t->call_operator_loc;
-            n->message_loc = t->message_loc;
-            n->read_name = t->name;
-            n->write_name = setter;
-            n->value = value;
-            n->binary_operator = binary;
-            n->binary_operator_loc = op_loc;
-            return p3_shareable(p, (pm_node_t *)n, shareability);
-        }
-      }
       case PM_CONSTANT_PATH_TARGET_NODE: {
         pm_constant_path_target_node_t *t = (pm_constant_path_target_node_t *)target;
         pm_constant_path_node_t *path = NEW_PM_NODE(constant_path, CONSTANT_PATH, target->location);
@@ -11293,6 +11212,163 @@ new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_nod
       default:
         rb_raise(rb_eSyntaxError, "parse3.y: invalid operator assignment");
     }
+}
+
+static pm_index_and_write_node_t *
+new_index_and_write(struct parser_params *p, pm_node_t *ary, pm_arguments_node_t *args,
+                    pm_node_t *rhs, const YYLTYPE *loc,
+                    const YYLTYPE *opening_loc, const YYLTYPE *closing_loc, const YYLTYPE *operator_loc)
+{
+    struct parse3_data *q = p->prism;
+    pm_index_and_write_node_t *n = NEW_PM_NODE(index_and_write, INDEX_AND_WRITE, p3_loc(q, loc));
+    n->receiver = ary;
+    if (ary && ary->type == PM_SELF_NODE)
+        n->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
+    n->opening_loc = p3_loc(q, opening_loc);
+    n->closing_loc = p3_loc(q, closing_loc);
+    n->arguments = args;
+    n->value = rhs;
+    n->operator_loc = p3_loc(q, operator_loc);
+    return n;
+}
+
+static pm_index_or_write_node_t *
+new_index_or_write(struct parser_params *p, pm_node_t *ary, pm_arguments_node_t *args,
+                   pm_node_t *rhs, const YYLTYPE *loc,
+                   const YYLTYPE *opening_loc, const YYLTYPE *closing_loc, const YYLTYPE *operator_loc)
+{
+    struct parse3_data *q = p->prism;
+    pm_index_or_write_node_t *n = NEW_PM_NODE(index_or_write, INDEX_OR_WRITE, p3_loc(q, loc));
+    n->receiver = ary;
+    if (ary && ary->type == PM_SELF_NODE)
+        n->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
+    n->opening_loc = p3_loc(q, opening_loc);
+    n->closing_loc = p3_loc(q, closing_loc);
+    n->arguments = args;
+    n->value = rhs;
+    n->operator_loc = p3_loc(q, operator_loc);
+    return n;
+}
+
+static pm_index_operator_write_node_t *
+new_index_operator_write(struct parser_params *p, pm_node_t *ary, pm_arguments_node_t *args,
+                         pm_constant_id_t binary, pm_node_t *rhs, const YYLTYPE *loc,
+                         const YYLTYPE *opening_loc, const YYLTYPE *closing_loc, const YYLTYPE *operator_loc)
+{
+    struct parse3_data *q = p->prism;
+    pm_index_operator_write_node_t *n = NEW_PM_NODE(index_operator_write, INDEX_OPERATOR_WRITE, p3_loc(q, loc));
+    n->receiver = ary;
+    if (ary && ary->type == PM_SELF_NODE)
+        n->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
+    n->opening_loc = p3_loc(q, opening_loc);
+    n->closing_loc = p3_loc(q, closing_loc);
+    n->arguments = args;
+    n->value = rhs;
+    n->binary_operator = binary;
+    n->binary_operator_loc = p3_loc(q, operator_loc);
+    return n;
+}
+
+static pm_node_t *
+new_ary_op_assign(struct parser_params *p, pm_node_t *ary,
+                  struct p3_sequence *args, ID op, pm_node_t *rhs, const YYLTYPE *loc,
+                  const YYLTYPE *opening_loc, const YYLTYPE *closing_loc, const YYLTYPE *binary_operator_loc)
+{
+    struct parse3_data *q = p->prism;
+    pm_arguments_node_t *arguments = p3_args(q, p3_from_sequence(args));
+    aryset_check(p, arguments, loc);
+    pm_constant_id_t binary = p3_name(q, op);
+    if (op == tANDOP) {
+        return &new_index_and_write(p, ary, arguments, rhs, loc, opening_loc, closing_loc, binary_operator_loc)->base;
+    }
+    if (op == tOROP) {
+        return &new_index_or_write(p, ary, arguments, rhs, loc, opening_loc, closing_loc, binary_operator_loc)->base;
+    }
+    return &new_index_operator_write(p, ary, arguments, binary, rhs, loc, opening_loc, closing_loc, binary_operator_loc)->base;
+}
+
+static pm_call_and_write_node_t *
+new_call_and_write(struct parser_params *p, pm_node_t *lhs, pm_node_flags_t flags,
+                   pm_constant_id_t read_name, pm_constant_id_t write_name, pm_node_t *rhs,
+                   const YYLTYPE *loc, const YYLTYPE *call_operator_loc,
+                   const YYLTYPE *message_loc, const YYLTYPE *operator_loc)
+{
+    struct parse3_data *q = p->prism;
+    pm_call_and_write_node_t *n = NEW_PM_NODE(call_and_write, CALL_AND_WRITE, p3_loc(q, loc));
+    n->receiver = lhs;
+    n->base.flags = flags;
+    n->call_operator_loc = p3_loc(q, call_operator_loc);
+    n->message_loc = p3_loc(q, message_loc);
+    n->read_name = read_name;
+    n->write_name = write_name;
+    n->value = rhs;
+    n->operator_loc = p3_loc(q, operator_loc);
+    return n;
+}
+
+static pm_call_or_write_node_t *
+new_call_or_write(struct parser_params *p, pm_node_t *lhs, pm_node_flags_t flags,
+                  pm_constant_id_t read_name, pm_constant_id_t write_name, pm_node_t *rhs,
+                  const YYLTYPE *loc, const YYLTYPE *call_operator_loc,
+                  const YYLTYPE *message_loc, const YYLTYPE *operator_loc)
+{
+    struct parse3_data *q = p->prism;
+    pm_call_or_write_node_t *n = NEW_PM_NODE(call_or_write, CALL_OR_WRITE, p3_loc(q, loc));
+    n->receiver = lhs;
+    n->base.flags = flags;
+    n->call_operator_loc = p3_loc(q, call_operator_loc);
+    n->message_loc = p3_loc(q, message_loc);
+    n->read_name = read_name;
+    n->write_name = write_name;
+    n->value = rhs;
+    n->operator_loc = p3_loc(q, operator_loc);
+    return n;
+}
+
+static pm_call_operator_write_node_t *
+new_call_operator_write(struct parser_params *p, pm_node_t *lhs, pm_node_flags_t flags,
+                        pm_constant_id_t read_name, pm_constant_id_t write_name, pm_constant_id_t binary, pm_node_t *rhs,
+                        const YYLTYPE *loc, const YYLTYPE *call_operator_loc,
+                        const YYLTYPE *message_loc, const YYLTYPE *operator_loc)
+{
+    struct parse3_data *q = p->prism;
+    pm_call_operator_write_node_t *n = NEW_PM_NODE(call_operator_write, CALL_OPERATOR_WRITE, p3_loc(q, loc));
+    n->receiver = lhs;
+    n->base.flags = flags;
+    n->call_operator_loc = p3_loc(q, call_operator_loc);
+    n->message_loc = p3_loc(q, message_loc);
+    n->read_name = read_name;
+    n->write_name = write_name;
+    n->value = rhs;
+    n->binary_operator = binary;
+    n->binary_operator_loc = p3_loc(q, operator_loc);
+    return n;
+}
+
+static pm_node_t *
+new_attr_op_assign(struct parser_params *p, pm_node_t *lhs,
+                   ID atype, ID attr, ID op, pm_node_t *rhs, const YYLTYPE *loc,
+                   const YYLTYPE *call_operator_loc, const YYLTYPE *message_loc, const YYLTYPE *binary_operator_loc)
+{
+    struct parse3_data *q = p->prism;
+    pm_constant_id_t read_name = p3_name(q, attr);
+    pm_node_flags_t flags = 0;
+    if (lhs && lhs->type == PM_SELF_NODE)
+        flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
+    if (atype == idANDDOT)
+        flags |= PM_CALL_NODE_FLAGS_SAFE_NAVIGATION;
+    pm_constant_id_t binary = p3_name(q, op);
+    const pm_constant_t *c = pm_parser_constant_at(q->parser, pm_constant_id_index(read_name));
+    p3_value_t name = p3_text_new(q, (const char *)pm_constant_start(c), pm_constant_length(c));
+    p3_text_cat(q, name, "=");
+    pm_constant_id_t setter = p3_text_name(q, name);
+    if (op == tANDOP) {
+        return &new_call_and_write(p, lhs, flags, read_name, setter, rhs, loc, call_operator_loc, message_loc, binary_operator_loc)->base;
+    }
+    if (op == tOROP) {
+        return &new_call_or_write(p, lhs, flags, read_name, setter, rhs, loc, call_operator_loc, message_loc, binary_operator_loc)->base;
+    }
+    return &new_call_operator_write(p, lhs, flags, read_name, setter, binary, rhs, loc, call_operator_loc, message_loc, binary_operator_loc)->base;
 }
 
 static pm_node_t *
@@ -14706,6 +14782,19 @@ new_field(struct parser_params *p, pm_node_t *receiver_value, ID operator, ID na
     return (pm_node_t *)n;
 }
 
+static void
+aryset_check(struct parser_params *p, pm_arguments_node_t *args, const YYLTYPE *loc)
+{
+    if (args) {
+        for (uint32_t i = 0; i < args->arguments.size; i++) {
+            pm_node_type_t type = args->arguments.nodes[i]->type;
+            if (type == PM_BLOCK_ARGUMENT_NODE || type == PM_KEYWORD_HASH_NODE)
+                yyerror1(loc, type == PM_BLOCK_ARGUMENT_NODE ?
+                         "block arg given in index assignment" : "keyword arg given in index assignment");
+        }
+    }
+}
+
 static pm_node_t *
 new_aref(struct parser_params *p, enum p3_aref_kind kind, pm_node_t *receiver, struct p3_sequence *arguments,
          const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing)
@@ -14717,13 +14806,7 @@ new_aref(struct parser_params *p, enum p3_aref_kind kind, pm_node_t *receiver, s
         pm_index_target_node_t *n = NEW_PM_NODE(index_target, INDEX_TARGET, loc);
         n->receiver = receiver;
         n->arguments = p3_args(q, p3_from_sequence(arguments));
-        if (n->arguments)
-            for (uint32_t i = 0; i < n->arguments->arguments.size; i++) {
-                pm_node_type_t type = n->arguments->arguments.nodes[i]->type;
-                if (type == PM_BLOCK_ARGUMENT_NODE || type == PM_KEYWORD_HASH_NODE)
-                    yyerror1(location, type == PM_BLOCK_ARGUMENT_NODE ?
-                             "block arg given in index assignment" : "keyword arg given in index assignment");
-            }
+        aryset_check(p, n->arguments, location);
         n->opening_loc = left;
         n->closing_loc = right;
         n->base.flags |= PM_CALL_NODE_FLAGS_ATTRIBUTE_WRITE;
