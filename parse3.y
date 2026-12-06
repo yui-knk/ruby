@@ -14272,7 +14272,7 @@ value_expr_check(pm_node_t *node)
                 invalid = next;
         }
         if (n->else_clause)
-            return value_expr_check((pm_node_t *)n->else_clause);
+            return value_expr_check((pm_node_t *)n->else_clause) ? invalid : NULL;
         return invalid;
       }
       case PM_RESCUE_MODIFIER_NODE: {
@@ -14291,18 +14291,22 @@ value_expr_check(pm_node_t *node)
       case PM_CASE_NODE:
       case PM_CASE_MATCH_NODE: {
         pm_case_node_t *n = (pm_case_node_t *)node;
-        pm_node_t *invalid = value_expr_check((pm_node_t *)n->else_clause);
-        if (!invalid)
-            return NULL;
+        pm_node_t *void_node = NULL;
         for (uint32_t i = 0; i < n->conditions.size; i++) {
             pm_node_t *condition = n->conditions.nodes[i];
             pm_statements_node_t *statements = condition->type == PM_WHEN_NODE
                                                    ? ((pm_when_node_t *)condition)->statements
                                                    : ((pm_in_node_t *)condition)->statements;
-            if (!value_expr_check((pm_node_t *)statements))
+            pm_node_t *vn = value_expr_check((pm_node_t *)statements);
+            if (!vn)
                 return NULL;
+            if (!void_node)
+                void_node = vn;
         }
-        return invalid;
+        pm_node_t *vn = value_expr_check((pm_node_t *)n->else_clause);
+        if (!vn)
+            return NULL;
+        return void_node ? void_node : vn;
       }
       case PM_STATEMENTS_NODE: {
         pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
