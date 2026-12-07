@@ -82,6 +82,7 @@
 #include "prism/internal/arena.h"
 #include "prism/internal/integer.h"
 #include "prism/internal/regexp.h"
+#include "prism/internal/diagnostic.h"
 #include "prism/internal/parser.h"
 #include "prism/internal/line_offset_list.h"
 #include "prism/internal/node.h"
@@ -15655,8 +15656,15 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
         result->type == PM_INTERPOLATED_REGULAR_EXPRESSION_NODE) {
         const pm_list_node_t *last_error = q->parser->error_list.tail;
         p3_regexp(p, result, false);
-        /* Keep Prism's diagnostic when it already rejected the literal. */
-        if (result->type == PM_REGULAR_EXPRESSION_NODE && last_error == q->parser->error_list.tail) {
+        bool validate = last_error == q->parser->error_list.tail;
+#ifdef RIPPER
+        if (!validate) {
+            const pm_list_node_t *error = last_error ? last_error->next : q->parser->error_list.head;
+            /* parse.y still compiles after reporting an encoding option mismatch. */
+            validate = ((const pm_diagnostic_t *)error)->diag_id == PM_ERR_REGEXP_ENCODING_OPTION_MISMATCH;
+        }
+#endif
+        if (result->type == PM_REGULAR_EXPRESSION_NODE && validate) {
             struct p3_regexp_literal *regexp = (struct p3_regexp_literal *)result;
             VALUE MAYBE_UNUSED(re) = reg_compile(p, &regexp->node.unescaped, options);
 #ifndef RIPPER
