@@ -16242,8 +16242,8 @@ new_rescue_mod(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_body,
     struct parse3_data *q = p->prism;
     pm_location_t loc = *location;
     pm_rescue_modifier_node_t *n = NEW_PM_NODE(rescue_modifier, RESCUE_MODIFIER, loc);
-    n->expression = p3_expression(q, p3_from_node(body));
-    n->rescue_expression = p3_expression(q, p3_from_node(rescue_body));
+    n->expression = body;
+    n->rescue_expression = rescue_body;
     n->base.location = p3_join(n->expression->location, n->rescue_expression->location);
     n->keyword_loc = *keyword;
     return (pm_node_t *)n;
