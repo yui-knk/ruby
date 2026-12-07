@@ -1265,6 +1265,7 @@ static int pattern_has_capture(struct parser_params *p, pm_node_t *node);
 static VALUE pattern_key_string(struct parser_params *p, pm_node_t *node);
 static void error_duplicate_pattern_key(struct parser_params *p, ID key, const YYLTYPE *loc);
 static VALUE formal_argument_error(struct parser_params *p, ID id);
+static void mark_lvar_used(struct parser_params *p, pm_constant_id_t name);
 static ID shadowing_lvar(struct parser_params *p, ID name);
 static void new_bv(struct parser_params *p, ID name);
 
@@ -11635,12 +11636,7 @@ new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_nod
       }
       case PM_LOCAL_VARIABLE_TARGET_NODE: {
         pm_constant_id_t name = ((pm_local_variable_target_node_t *)target)->name;
-        const pm_constant_t *constant = pm_parser_constant_at(q->parser, pm_constant_id_index(name));
-        ID id = rb_intern3((const char *)pm_constant_start(constant), pm_constant_length(constant), p->enc);
-        ID *used = NULL;
-        if (dyna_in_block(p)) dvar_defined_ref(p, id, &used, NULL);
-        else local_id_ref(p, id, &used);
-        if (used) *used |= LVAR_USED;
+        mark_lvar_used(p, name);
         if (conjunction) {
             pm_local_variable_and_write_node_t *n =
                 NEW_PM_NODE(local_variable_and_write, LOCAL_VARIABLE_AND_WRITE, loc);
@@ -14497,11 +14493,11 @@ p3_match_write(struct parser_params *p, pm_call_node_t *call, const pm_regexp_ma
 static pm_node_t *value_expr_check(struct parser_params *p, pm_node_t *node, pm_node_t *void_node);
 
 static void
-mark_lvar_used(struct parser_params *p, const pm_local_variable_write_node_t *node)
+mark_lvar_used(struct parser_params *p, pm_constant_id_t name)
 {
     if (!p || !p->lvtbl->used)
         return;
-    const pm_constant_t *constant = pm_parser_constant_at(p->prism->parser, pm_constant_id_index(node->name));
+    const pm_constant_t *constant = pm_parser_constant_at(p->prism->parser, pm_constant_id_index(name));
     ID id = rb_check_id_cstr((const char *)pm_constant_start(constant), pm_constant_length(constant), p->enc);
     if (!id)
         return;
@@ -14615,7 +14611,7 @@ value_expr_check(struct parser_params *p, pm_node_t *node, pm_node_t *void_node)
         return value_expr_check(p, (pm_node_t *)n->else_clause, void_node ? void_node : left);
       }
       case PM_LOCAL_VARIABLE_WRITE_NODE:
-        mark_lvar_used(p, (pm_local_variable_write_node_t *)node);
+        mark_lvar_used(p, ((pm_local_variable_write_node_t *)node)->name);
         return NULL;
       default:
         return NULL;
