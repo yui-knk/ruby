@@ -14116,11 +14116,10 @@ p3_has_local(pm_constant_id_list_t *locals, pm_constant_id_t name)
             return true;
     return false;
 }
+
 static pm_constant_id_t
-p3_local_name(pm_node_t *node, bool *parameter, uint32_t **depth)
+p3_local_name(pm_node_t *node, uint32_t **depth)
 {
-    *parameter = false;
-    *depth = NULL;
     switch (node->type) {
       case PM_LOCAL_VARIABLE_READ_NODE:
         *depth = &((pm_local_variable_read_node_t *)node)->depth;
@@ -14140,10 +14139,18 @@ p3_local_name(pm_node_t *node, bool *parameter, uint32_t **depth)
       case PM_LOCAL_VARIABLE_OPERATOR_WRITE_NODE:
         *depth = &((pm_local_variable_operator_write_node_t *)node)->depth;
         return ((pm_local_variable_operator_write_node_t *)node)->name;
-#define P3_PARAM_NAME(t, UP)                                                                                 \
-    case PM_##UP##_NODE:                                                                                     \
-        *parameter = true;                                                                                   \
-        return ((pm_##t##_node_t *)node)->name;
+      default:
+        return 0;
+    }
+}
+
+static pm_constant_id_t
+p3_parameter_name(const pm_node_t *node)
+{
+    switch (node->type) {
+#define P3_PARAM_NAME(t, UP) \
+      case PM_##UP##_NODE: \
+        return ((const pm_##t##_node_t *)node)->name;
       P3_PARAM_NAME(required_parameter, REQUIRED_PARAMETER)
       P3_PARAM_NAME(optional_parameter, OPTIONAL_PARAMETER)
       P3_PARAM_NAME(required_keyword_parameter, REQUIRED_KEYWORD_PARAMETER)
@@ -14157,6 +14164,7 @@ p3_local_name(pm_node_t *node, bool *parameter, uint32_t **depth)
         return 0;
     }
 }
+
 struct p3_repeated_parameters {
     struct parse3_data *data;
     pm_constant_id_list_t names;
@@ -14168,10 +14176,8 @@ p3_repeated_parameter(const pm_node_t *raw, void *opaque)
     struct p3_repeated_parameters *state = opaque;
     if (p3_scope_locals(node))
         return PM_VISIT_SKIP;
-    bool parameter;
-    uint32_t *depth;
-    pm_constant_id_t name = p3_local_name(node, &parameter, &depth);
-    if (parameter && name) {
+    pm_constant_id_t name = p3_parameter_name(node);
+    if (name) {
         if (p3_has_local(&state->names, name))
             node->flags |= PM_PARAMETER_FLAGS_REPEATED_PARAMETER;
         else
@@ -14195,11 +14201,14 @@ p3_collect(const pm_node_t *raw, void *data)
         p3_visit_outer(node, p3_collect, data);
         return PM_VISIT_SKIP;
     }
-    bool parameter;
-    uint32_t *depth;
-    pm_constant_id_t name = p3_local_name(node, &parameter, &depth);
-    if (name && node->type != PM_LOCAL_VARIABLE_READ_NODE && (parameter || *depth == 0) &&
-        !p3_has_local(table->locals, name)) {
+    pm_constant_id_t name = p3_parameter_name(node);
+    if (!name) {
+        if (node->type == PM_LOCAL_VARIABLE_READ_NODE) return PM_VISIT_DESCEND;
+        uint32_t *depth;
+        name = p3_local_name(node, &depth);
+        if (!name || *depth != 0) return PM_VISIT_DESCEND;
+    }
+    if (!p3_has_local(table->locals, name)) {
         pm_constant_id_list_append(table->arena, table->locals, name);
     }
     return PM_VISIT_DESCEND;
@@ -14219,10 +14228,9 @@ scope_local_tbl(struct parser_params *p, pm_node_t *node)
 static void
 resolve_local_depth(pm_node_t *node, const struct p3_scope *scope)
 {
-    bool parameter;
     uint32_t *depth;
-    pm_constant_id_t name = p3_local_name(node, &parameter, &depth);
-    if (depth && name) {
+    pm_constant_id_t name = p3_local_name(node, &depth);
+    if (name) {
         /* An eval local outside this AST keeps the depth found during parsing. */
         uint32_t level = 0;
         for (const struct p3_scope *s = scope; s; s = s->outer, level++)
