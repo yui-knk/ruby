@@ -157,6 +157,20 @@ class TestParse3 < Test::Unit::TestCase
                       '', ['[1, [1, 2]]'], [])
   end
 
+  def test_static_regexp_validation
+    {
+      '/(?<=a*)/ =~ "x"' => 'invalid pattern in look-behind',
+      'if false; /(?<X>\g<X>)/; end' => 'never ending recursion',
+      '/[z-a]/ =~ "x"' => 'empty range in char class',
+    }.each do |source, message|
+      assert_in_out_err(['--parser=parse3.y', '-c'], source, success: false) do |out, err, status|
+        assert_empty out
+        assert_equal 1, status.exitstatus
+        assert_equal 1, err.count { |line| line.include?(message) }, err.join("\n")
+      end
+    end
+  end
+
   def test_unused_named_regexp_capture
     source = <<~'RUBY'
       def unused; /(?<a>x)/ =~ "x"; nil; end

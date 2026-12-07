@@ -138,13 +138,15 @@ struct parse3_statements {
     pm_scratch_node_list_t body;
     bool trailing_semicolon;
 };
-#ifdef RIPPER
-struct p3_ripper_regexp {
+struct p3_regexp_literal {
     pm_string_node_t node;
+#ifdef RIPPER
     /* Keep the encoding index and mode for combinations such as /un. */
     int options;
-};
+#else
+    bool onig_error;
 #endif
+};
 struct p3_string_segment { uint32_t start, end, cooked_end; };
 struct p3_segment_list { struct p3_string_segment *values; uint32_t size, capacity; };
 struct p3_token_list { struct p3_token **values; uint32_t size, capacity; bool unordered; };
@@ -10179,11 +10181,9 @@ command_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *blo
     return call;
 }
 
-#ifdef RIPPER
-static VALUE
-ripper_regexp_value(struct parser_params *p, const struct p3_ripper_regexp *regexp)
+static rb_parser_string_t
+regexp_string(struct parser_params *p, const pm_string_t *unescaped, int options)
 {
-    int options = regexp->options;
     rb_encoding *enc = p->enc;
     rb_encoding *option_enc = 0;
 
@@ -10203,7 +10203,6 @@ ripper_regexp_value(struct parser_params *p, const struct p3_ripper_regexp *rege
         break;
     }
 
-    const pm_string_t *unescaped = &regexp->node.unescaped;
     rb_parser_string_t string = {
         .ptr = (char *)pm_string_source(unescaped),
         .len = pm_string_length(unescaped),
@@ -10212,10 +10211,34 @@ ripper_regexp_value(struct parser_params *p, const struct p3_ripper_regexp *rege
     if (option_enc && (string.len == 0 || rb_parser_is_ascii_string(p, &string))) {
         rb_parser_string_set_encoding(&string, option_enc);
     }
+    return string;
+}
+
+#ifdef RIPPER
+static VALUE
+ripper_regexp_value(struct parser_params *p, const struct p3_regexp_literal *regexp)
+{
+    rb_parser_string_t string = regexp_string(p, &regexp->node.unescaped, regexp->options);
 
     /* Use the same exported compiler entry point as parse.y's Ripper. */
-    rb_node_regx_t node = { .string = &string, .options = options & RE_OPTION_MASK };
+    rb_node_regx_t node = { .string = &string, .options = regexp->options & RE_OPTION_MASK };
     return rb_node_regx_string_val(&node.node);
+}
+#else
+static VALUE
+reg_compile(struct parser_params *p, const pm_string_t *unescaped, int options)
+{
+    VALUE err = rb_errinfo();
+    rb_parser_string_t string = regexp_string(p, unescaped, options);
+    VALUE re = rb_reg_compile(rb_str_new_parser_string(&string), options & RE_OPTION_MASK,
+                             p->ruby_sourcefile, p->ruby_sourceline);
+    if (NIL_P(re)) {
+        VALUE m = rb_attr_get(rb_errinfo(), idMesg);
+        rb_set_errinfo(err);
+        compile_error(p, "%"PRIsVALUE, m);
+        return Qnil;
+    }
+    return re;
 }
 #endif
 
@@ -10225,12 +10248,14 @@ match_op(struct parser_params *p, pm_node_t *node1, pm_node_t *node2, const YYLT
     pm_call_node_t *call;
 
     call = (pm_call_node_t *)call_bin_op(p, node1, idEqTilde, node2, op_loc, loc);
+    if (node1->type == PM_REGULAR_EXPRESSION_NODE) {
+        const struct p3_regexp_literal *regexp = (const struct p3_regexp_literal *)node1;
 #ifdef RIPPER
-    if (node1->type == PM_REGULAR_EXPRESSION_NODE &&
-        NIL_P(ripper_regexp_value(p, (const struct p3_ripper_regexp *)node1))) {
-        return &call->base;
-    }
+        if (NIL_P(ripper_regexp_value(p, regexp))) return &call->base;
+#else
+        if (regexp->onig_error) return &call->base;
 #endif
+    }
     switch (node1->type) {
       case PM_INTERPOLATED_REGULAR_EXPRESSION_NODE:
       case PM_REGULAR_EXPRESSION_NODE:
@@ -15383,15 +15408,14 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
             }
         }
         pm_string_node_t *n;
-#ifdef RIPPER
         if (kind == P3_REGEXP_LITERAL) {
-            struct p3_ripper_regexp *regexp = (struct p3_ripper_regexp *)p3_alloc(q, PM_STRING_NODE, sizeof(*regexp), loc);
+            struct p3_regexp_literal *regexp = (struct p3_regexp_literal *)p3_alloc(q, PM_STRING_NODE, sizeof(*regexp), loc);
+#ifdef RIPPER
             regexp->options = options;
+#endif
             n = &regexp->node;
         }
-        else
-#endif
-        {
+        else {
             n = NEW_PM_NODE(string, STRING, loc);
         }
         n->opening_loc = opening;
@@ -15460,8 +15484,19 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
     if (opening.length && closing.length)
         result->location = heredoc ? opening : p3_join(opening, closing);
     if (result->type == PM_REGULAR_EXPRESSION_NODE ||
-        result->type == PM_INTERPOLATED_REGULAR_EXPRESSION_NODE)
+        result->type == PM_INTERPOLATED_REGULAR_EXPRESSION_NODE) {
+#ifndef RIPPER
+        const pm_list_node_t *last_error = q->parser->error_list.tail;
+#endif
         p3_regexp(p, result, false);
+#ifndef RIPPER
+        /* Keep Prism's diagnostic when it already rejected the literal. */
+        if (result->type == PM_REGULAR_EXPRESSION_NODE && last_error == q->parser->error_list.tail) {
+            struct p3_regexp_literal *regexp = (struct p3_regexp_literal *)result;
+            regexp->onig_error = NIL_P(reg_compile(p, &regexp->node.unescaped, options));
+        }
+#endif
+    }
     return (pm_node_t *)result;
 }
 
