@@ -288,7 +288,7 @@ static pm_node_t *new_mlhs_paren(struct parser_params *p, p3_value_t elements, c
 static struct p3_sequence *new_mrhs(struct parser_params *p, struct p3_sequence *elements, const YYLTYPE *location);
 static pm_node_t *new_args_forward(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *new_array(struct parser_params *p, struct p3_sequence *elements_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
-static pm_node_t *new_assoc(struct parser_params *p, p3_value_t key_value, pm_node_t *value_value, const YYLTYPE *operator, const YYLTYPE *location);
+static pm_node_t *new_assoc(struct parser_params *p, pm_node_t *key_value, pm_node_t *value_value, const YYLTYPE *operator, const YYLTYPE *location);
 static pm_node_t *new_assoc_splat(struct parser_params *p, pm_node_t *value_value, const YYLTYPE *location, const YYLTYPE *operator);
 enum p3_hash_kind { P3_BARE_ASSOC_HASH, P3_HASH };
 enum p3_dot2_kind { P3_DOT2, P3_DOT3 };
@@ -5849,22 +5849,22 @@ assocs		: assoc
 
 assoc		: arg_value tASSOC arg_value
                     {
-                        $$ = new_assoc(p, p3_from_node($1), $3, &@2, &@$);
+                        $$ = new_assoc(p, $1, $3, &@2, &@$);
                     /*% ripper: assoc_new!($:1, $:3) %*/
                     }
                 | tLABEL arg_value
                     {
-                        $$ = new_assoc(p, p3_from_node(new_label(p, $1, &@1)), $2, NULL, &@$);
+                        $$ = new_assoc(p, new_label(p, $1, &@1), $2, NULL, &@$);
                     /*% ripper: assoc_new!($:1, $:2) %*/
                     }
                 | tLABEL
                     {
-                        $$ = new_assoc(p, p3_from_node(new_label(p, $1, &@1)), NULL, NULL, &@$);
+                        $$ = new_assoc(p, new_label(p, $1, &@1), NULL, NULL, &@$);
                     /*% ripper: assoc_new!($:1, Qnil) %*/
                     }
                 | tSTRING_BEG string_contents tLABEL_END arg_value
                     {
-                        $$ = new_assoc(p, p3_from_node(new_string_literal(p, P3_DYNA_SYMBOL, $2, 0, &@$)), $4, NULL, &@$);
+                        $$ = new_assoc(p, new_string_literal(p, P3_DYNA_SYMBOL, $2, 0, &@$), $4, NULL, &@$);
                     /*% ripper: assoc_new!(dyna_symbol!($:2), $:4) %*/
                     }
                 | tDSTAR arg_value
@@ -13361,9 +13361,8 @@ p3_string_bounds(struct parse3_data *q, pm_node_t *node, pm_location_t *opening,
 
 /* Quoted labels reach the grammar as string parts, without string_literal!. */
 static pm_node_t *
-p3_label(struct parse3_data *q, p3_value_t value, pm_location_t full)
+p3_label(struct parse3_data *q, pm_node_t *node, pm_location_t full)
 {
-    pm_node_t *node = p3_node(value);
     pm_symbol_node_t *symbol;
     if (!node) rb_raise(rb_eSyntaxError, "parse3.y: invalid label");
     if (node->type == PM_SYMBOL_NODE || node->type == PM_INTERPOLATED_SYMBOL_NODE)
@@ -15237,13 +15236,13 @@ new_array(struct parser_params *p, struct p3_sequence *elements_value, const YYL
 }
 
 static pm_node_t *
-new_assoc(struct parser_params *p, p3_value_t key_value, pm_node_t *value_value, const YYLTYPE *operator, const YYLTYPE *location)
+new_assoc(struct parser_params *p, pm_node_t *key_value, pm_node_t *value_value, const YYLTYPE *operator, const YYLTYPE *location)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = *location;
     pm_assoc_node_t *n = NEW_PM_NODE(assoc, ASSOC, loc);
     n->operator_loc = optional_location(operator);
-    n->key = n->operator_loc.length ? p3_as_node(p, key_value) : p3_label(q, key_value, loc);
+    n->key = n->operator_loc.length ? key_value : p3_label(q, key_value, loc);
     n->value = value_value;
     if (!n->value && n->key->type == PM_SYMBOL_NODE) {
         pm_symbol_node_t *key = (pm_symbol_node_t *)n->key;
