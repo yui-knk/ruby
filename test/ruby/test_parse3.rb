@@ -109,6 +109,13 @@ class TestParse3 < Test::Unit::TestCase
     end
   end
 
+  def test_nested_flip_flop
+    assert_separately(['--parser=parse3.y'], <<~'RUBY')
+      selected = (0..4).select { |i| true if ((i == 1)..(i == 2))..(i == 3) }
+      assert_equal [1, 2, 3, 4], selected
+    RUBY
+  end
+
   def test_binary_operator_void_values
     sources = %w[+ =~ !~].flat_map do |operator|
       ["def f; (return) #{operator} 1; end", "def f; 1 #{operator} (return); end"]
