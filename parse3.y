@@ -13903,7 +13903,6 @@ static p3_value_t
 parse3_string(struct parser_params *p, rb_parser_string_t *string)
 {
     struct parse3_data *q = p->prism;
-    p3_value_t text = p3_text_encoded(q, string->ptr, string->len, string->enc);
     pm_location_t loc;
     parse3_set_location(p, &loc);
     if (q->tokens.size) {
@@ -13923,12 +13922,12 @@ parse3_string(struct parser_params *p, rb_parser_string_t *string)
     p3_literal_string_flags(p, &n->base);
     if (loc.start + loc.length <= (uint32_t)RSTRING_LEN(q->source))
         p3_escaped_encoding(p, &n->base, (const uint8_t *)RSTRING_PTR(q->source) + loc.start, loc.length);
-    const uint8_t *copy = pm_arena_memdup(q->arena, p3_text_ptr(text), p3_text_size(text), 1);
-    pm_string_init(&n->unescaped, copy, p3_text_size(text));
-    if (text.token->encoding != p->enc) {
-        if (text.token->encoding == rb_utf8_encoding())
+    const uint8_t *copy = pm_arena_memdup(q->arena, string->ptr, string->len, 1);
+    pm_string_init(&n->unescaped, copy, string->len);
+    if (string->enc != p->enc) {
+        if (string->enc == rb_utf8_encoding())
             n->base.flags |= PM_STRING_FLAGS_FORCED_UTF8_ENCODING;
-        else if (text.token->encoding == rb_ascii8bit_encoding())
+        else if (string->enc == rb_ascii8bit_encoding())
             n->base.flags |= PM_STRING_FLAGS_FORCED_BINARY_ENCODING;
     }
     return p3_string_segments(p, n);
