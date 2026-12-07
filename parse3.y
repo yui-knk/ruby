@@ -4738,8 +4738,8 @@ p_top_expr	: p_top_expr_body
 p_top_expr_body : p_expr
                 | p_expr ','
                     {
-                        p3_value_t value = p3_values(p, 1, (p3_from_node($1)));
-                        $$ = NEW_ARYPTN(NULL, p3_to_sequence(value), new_implicit_rest(p, &@2), NULL, &@$, NULL, NULL);
+                        struct p3_sequence *pre_args = new_list_with_item(p, $1);
+                        $$ = NEW_ARYPTN(NULL, pre_args, new_implicit_rest(p, &@2), NULL, &@$, NULL, NULL);
                     /*% ripper: aryptn!(Qnil, [$:1], Qnil, Qnil) %*/
                     }
                 | p_expr ',' p_args
