@@ -243,8 +243,7 @@ static pm_constant_id_t p3_text_name(struct parse3_data *q, p3_value_t value);
 static pm_node_list_t p3_list(struct parse3_data *q, p3_value_t value);
 static pm_statements_node_t *p3_statements(struct parse3_data *q, p3_value_t value);
 static pm_arguments_node_t *p3_args(struct parse3_data *q, p3_value_t value);
-static pm_node_t *p3_read(struct parser_params *p, ID id, bool variable_call, pm_location_t loc);
-static pm_node_t *p3_reference(struct parser_params *p, ID id, int type, bool target, bool variable_call, pm_location_t loc);
+static pm_node_t *p3_reference(struct parser_params *p, ID id, int type, bool target, pm_location_t loc);
 static pm_node_t *p3_multi_target(struct parse3_data *q, p3_value_t values, pm_location_t loc);
 static pm_node_t *p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location_t loc, pm_location_t op);
 static pm_call_node_t *p3_call(struct parse3_data *q, pm_node_t *receiver, ID name, p3_value_t args, pm_location_t loc);
@@ -380,7 +379,7 @@ static p3_value_t parse3_string(struct parser_params *p, rb_parser_string_t *str
 static pm_lambda_node_t *new_lambda_body(struct parser_params *p, pm_node_t *body, const YYLTYPE *opening_loc, const YYLTYPE *closing_loc);
 static void parse3_compile_error(struct parser_params *p, const char *format, ...);
 #ifndef RIPPER
-static void parse3_compile_error_at(struct parser_params *p, const rb_code_location_t *loc, VALUE message);
+static void parse3_compile_error_at(struct parser_params *p, int lineno, const rb_code_location_t *loc, VALUE message);
 #endif
 static void parse3_error_at(struct parser_params *p, pm_location_t location, const char *message);
 static pm_node_t *p3_as_node(struct parser_params *p, p3_value_t value);
@@ -547,12 +546,19 @@ struct block_exits {
     struct block_exit **tail;
 };
 
+struct numparam_save {
+    pm_node_t *inner;
+    pm_node_t *it;
+};
+
 struct def_head {
     pm_node_t *receiver;
     ID name;
     struct lex_context ctxt;
     YYLTYPE keyword_loc, operator_loc, name_loc;
     struct block_exits *exits;
+    int max_numparam;
+    struct numparam_save numparam_save;
 };
 
 
@@ -661,6 +667,10 @@ struct local_vars {
     struct vtable *past;
 # endif
     struct local_vars *prev;
+    struct {
+        pm_node_t *outer, *inner, *current;
+    } numparam;
+    pm_node_t *it;
 };
 
 
@@ -826,6 +836,10 @@ numparam_id_p(struct parser_params *p, ID id)
     return idx > 0 && idx <= NUMPARAM_MAX;
 }
 static bool numparam_name(struct parser_params *p, ID id);
+static struct numparam_save numparam_push(struct parser_params *p);
+static void numparam_pop(struct parser_params *p, const struct numparam_save *save);
+static bool p3_empty_parameters(pm_parameters_node_t *n);
+static pm_node_t *args_with_numbered(struct parser_params *p, pm_node_t *args, int max_numparam, ID it_id, const YYLTYPE *loc);
 
 #ifdef RIPPER
 static void
@@ -1109,6 +1123,9 @@ set_embraced_location(struct parser_params *p, pm_block_node_t *node, const YYLT
     node->opening_loc = *beg;
     node->closing_loc = *end;
     node->base.location = p3_join(node->opening_loc, node->closing_loc);
+    if (node->parameters &&
+        (node->parameters->type == PM_NUMBERED_PARAMETERS_NODE || node->parameters->type == PM_IT_PARAMETERS_NODE))
+        node->parameters->location = node->base.location;
     set_body_end(node->body, node->base.location, node->closing_loc);
 }
 
@@ -1224,7 +1241,6 @@ static pm_node_t *heredoc_dedent(struct parser_params *p, pm_node_t *string, int
 static VALUE assign_error(struct parser_params *p, const char *mesg, VALUE a);
 static int id_is_var(struct parser_params *p, ID id);
 #endif
-static int id_is_var(struct parser_params *p, ID id);
 
 RUBY_SYMBOL_EXPORT_BEGIN
 VALUE rb_parser_reg_compile_at(VALUE str, int options, const char *sourcefile, int sourceline);
@@ -1499,6 +1515,8 @@ restore_defun(struct parser_params *p, struct def_head *head)
     p->ctxt.shareable_constant_value = ctxt.shareable_constant_value;
     p->ctxt.in_rescue = ctxt.in_rescue;
     p->ctxt.cant_return = ctxt.cant_return;
+    p->max_numparam = head->max_numparam;
+    numparam_pop(p, &head->numparam_save);
     clear_block_exit(p, true);
     restore_block_exit(p, head->exits);
 }
@@ -2040,6 +2058,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     pm_block_node_t *node_block;
     pm_lambda_node_t *node_lambda;
     pm_parameters_node_t *node_args;
+    struct numparam_save numparam_save;
     struct def_head *def;
     struct block_exits *exits;
     struct p3_sequence *list;
@@ -2194,6 +2213,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <ctxt> p_in_kwarg p_alt_begin
 %type <tbl>  p_lparen p_lbracket p_pktbl p_pvtbl
 %type <num>  max_numparam term terms then
+%type <numparam_save> numparam
 %type <id>   it_id
 %token END_OF_INPUT 0	"end-of-input"
 %token <id> '.'
@@ -4345,6 +4365,7 @@ opt_block_param_def	: none
 
 block_param_def	: '|' opt_block_param opt_bv_decl '|'
                     {
+                        p->max_numparam = ORDINAL_PARAM;
                         p->ctxt.in_argdef = 0;
 
                         $$ = new_block_parameters(p, $2, $3, &@$, &@1, &@4);
@@ -4400,7 +4421,7 @@ max_numparam	:   {
                 ;
 
 numparam	:   {
-
+                        $$ = numparam_push(p);
                     }
                 ;
 
@@ -4422,11 +4443,17 @@ lambda		: tLAMBDA[lpar]
                     }
                   lambda_body[body]
                     {
+                        int max_numparam = p->max_numparam;
+                        ID it_id = p->it_id;
                         p->lex.lpar_beg = $lpar;
+                        p->max_numparam = $max_numparam;
+                        p->it_id = $it_id;
                         restore_block_exit(p, $allow_exits);
                         CMDARG_POP();
+                        $args = args_with_numbered(p, $args, max_numparam, it_id, &@$);
                         $$ = new_lambda(p, $args, $body, &@$, &@lpar);
                     /*% ripper: lambda!($:args, $:body) %*/
+                        numparam_pop(p, &$numparam);
                         dyna_pop(p, $dyna);
                     }
                 ;
@@ -4434,12 +4461,15 @@ lambda		: tLAMBDA[lpar]
 f_larglist	: '(' f_largs[args] opt_bv_decl ')'
                     {
                         p->ctxt.in_argdef = 0;
+                        p->max_numparam = ORDINAL_PARAM;
                         $$ = new_block_parameters(p, $args, $opt_bv_decl, &@$, &@1, &@4);
                     /*% ripper: paren!($:args) %*/
                     }
                 | f_largs[args]
                     {
                         p->ctxt.in_argdef = 0;
+                        if (!p3_empty_parameters($args))
+                            p->max_numparam = ORDINAL_PARAM;
                         $$ = new_block_parameters(p, $args, NULL, &@$, NULL, NULL);
                     }
                 ;
@@ -4569,9 +4599,15 @@ brace_body	: {$$ = dyna_push(p);}[dyna]<vars>
                   max_numparam numparam it_id allow_exits
                   opt_block_param_def[args] compstmt(stmts)
                     {
+                        int max_numparam = p->max_numparam;
+                        ID it_id = p->it_id;
+                        p->max_numparam = $max_numparam;
+                        p->it_id = $it_id;
+                        $args = args_with_numbered(p, $args, max_numparam, it_id, &@$);
                         $$ = NEW_ITER(P3_BRACE_BLOCK, $args, $compstmt, &@$);
                     /*% ripper: brace_block!($:args, $:compstmt) %*/
                         restore_block_exit(p, $allow_exits);
+                        numparam_pop(p, &$numparam);
                         dyna_pop(p, $dyna);
                     }
                 ;
@@ -4583,10 +4619,16 @@ do_body 	:   {
                   max_numparam numparam it_id allow_exits
                   opt_block_param_def[args] bodystmt
                     {
+                        int max_numparam = p->max_numparam;
+                        ID it_id = p->it_id;
+                        p->max_numparam = $max_numparam;
+                        p->it_id = $it_id;
+                        $args = args_with_numbered(p, $args, max_numparam, it_id, &@$);
                         $$ = NEW_ITER(P3_DO_BLOCK, $args, $bodystmt, &@$);
                     /*% ripper: do_block!($:args, $:bodystmt) %*/
                         CMDARG_POP();
                         restore_block_exit(p, $allow_exits);
+                        numparam_pop(p, &$numparam);
                         dyna_pop(p, $dyna);
                     }
                 ;
@@ -5432,12 +5474,11 @@ keyword_variable: keyword_nil {$$ = KWD2EID(nil, $1);}
 
 var_ref		: user_variable
                     {
-                        if (id_is_var(p, $1)) {
-                            $$ = gettable(p, $1, &@$);
+                        if (!($$ = gettable(p, $1, &@$))) $$ = NEW_ERROR(&@$);
+                        if (ifdef_ripper(id_is_var(p, $1), false)) {
                         /*% ripper: var_ref!($:1) %*/
                         }
                         else {
-                            $$ = NEW_VCALL($1, &@$);
                         /*% ripper: vcall!($:1) %*/
                         }
                     }
@@ -5677,6 +5718,7 @@ f_norm_arg	: f_bad_arg
 #endif
                             /*% ripper[error]: param_error!(?e, $:1) %*/
                         }
+                        p->max_numparam = ORDINAL_PARAM;
                     }
                 ;
 
@@ -5723,6 +5765,7 @@ f_label 	: tLABEL
                         }
                         arg_var(p, $1);
                         /*% ripper: $:1 %*/
+                        p->max_numparam = ORDINAL_PARAM;
                         p->ctxt.in_argdef = 0;
                     }
                 ;
@@ -10339,12 +10382,6 @@ past_dvar_p(struct parser_params *p, ID id)
 
 
 static pm_node_t *
-gettable(struct parser_params *p, ID id, const YYLTYPE *location)
-{
-    return p3_read(p, id, false, *location);
-}
-
-static pm_node_t *
 new_defined(struct parser_params *p, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *keyword,
             const YYLTYPE *opening, const YYLTYPE *closing)
 {
@@ -10377,6 +10414,7 @@ new_kw_arg(struct parser_params *p, ID name, pm_node_t *value,
     return &node->base;
 }
 
+#ifdef RIPPER
 static int
 id_is_var(struct parser_params *p, ID id)
 {
@@ -10396,6 +10434,8 @@ id_is_var(struct parser_params *p, ID id)
     compile_error(p, "identifier %"PRIsVALUE" is not valid to get", rb_id2str(id));
     return 0;
 }
+
+#endif
 
 static inline enum lex_state_e
 parser_set_lex_state(struct parser_params *p, enum lex_state_e ls, int line)
@@ -10621,7 +10661,7 @@ assignable(struct parser_params *p, ID id, const YYLTYPE *location)
     const char *err = 0;
     int type = assignable0(p, id, &err);
     if (!id) return 0;
-    if (!err) return p3_reference(p, id, type, true, false, *location);
+    if (!err) return p3_reference(p, id, type, true, *location);
 
 #ifndef RIPPER
     yyerror1(location, err);
@@ -11925,6 +11965,10 @@ local_push(struct parser_params *p, int toplevel_scope)
 #endif
 
     local = ALLOC(struct local_vars);
+    local->numparam.outer = 0;
+    local->numparam.inner = 0;
+    local->numparam.current = 0;
+    local->it = 0;
     local->prev = p->lvtbl;
     local->args = vtable_alloc(0);
     local->vars = vtable_alloc(inherits_dvars ? DVARS_INHERIT : DVARS_TOPSCOPE);
@@ -12034,9 +12078,8 @@ local_id_ref(struct parser_params *p, ID id, ID **vidrefp)
 }
 
 static int
-local_id(struct parser_params *p, ID id)
+local_id_in_options(struct parser_params *p, ID id)
 {
-    if (local_id_ref(p, id, NULL)) return 1;
     /* Numbered parameters belong to their block, including across eval. */
     if (NUMPARAM_ID_P(id)) return 0;
     if (!p->lvtbl->prev && p->prism && p->prism->options) {
@@ -12053,6 +12096,12 @@ local_id(struct parser_params *p, ID id)
         }
     }
     return 0;
+}
+
+static int
+local_id(struct parser_params *p, ID id)
+{
+    return local_id_ref(p, id, NULL) || local_id_in_options(p, id);
 }
 
 static int
@@ -12118,6 +12167,44 @@ forwarding_arg_check(struct parser_params *p, ID arg, ID all, const char *var)
     else if (conflict) {
         compile_error(p, "anonymous %s parameter is also used within block", var);
     }
+}
+
+static struct numparam_save
+numparam_push(struct parser_params *p)
+{
+    struct local_vars *local = p->lvtbl;
+    struct numparam_save save = {local->numparam.inner, local->it};
+    if (!local->numparam.outer) {
+        local->numparam.outer = local->numparam.current;
+    }
+    local->numparam.inner = 0;
+    local->numparam.current = 0;
+    local->it = 0;
+    return save;
+}
+
+static void
+numparam_pop(struct parser_params *p, const struct numparam_save *save)
+{
+    struct local_vars *local = p->lvtbl;
+    if (save->inner) {
+        /* prefer first one */
+        local->numparam.inner = save->inner;
+    }
+    else if (local->numparam.current) {
+        /* current and inner are exclusive */
+        local->numparam.inner = local->numparam.current;
+    }
+    if (p->max_numparam > NO_PARAM) {
+        /* current and outer are exclusive */
+        local->numparam.current = local->numparam.outer;
+        local->numparam.outer = 0;
+    }
+    else {
+        /* no numbered parameter */
+        local->numparam.current = 0;
+    }
+    local->it = save->it;
 }
 
 static const struct vtable *
@@ -13060,11 +13147,89 @@ p3_args(struct parse3_data *q, p3_value_t value)
     return node;
 }
 
+static bool
+parser_numbered_param(struct parser_params *p, int n)
+{
+    if (n < 0) return false;
+
+    if (DVARS_TERMINAL_P(p->lvtbl->args) || DVARS_TERMINAL_P(p->lvtbl->args->prev)) {
+        return false;
+    }
+    if (p->max_numparam == ORDINAL_PARAM) {
+        compile_error(p, "ordinary parameter is defined");
+        return false;
+    }
+    struct vtable *args = p->lvtbl->args;
+    if (p->max_numparam < n) {
+        p->max_numparam = n;
+    }
+    while (n > args->pos) {
+        vtable_add(args, NUMPARAM_IDX_TO_ID(args->pos+1));
+    }
+    return true;
+}
+
+static void
+implicit_parameter_error(struct parser_params *p, const pm_node_t *used, const char *message, const char *note)
+{
+    VALUE error = rb_sprintf("%s\n%s:%d: %s", message, p->ruby_sourcefile, parse3_node_line(p, used), note);
+#ifdef RIPPER
+    compile_error(p, "%"PRIsVALUE, error);
+#else
+    rb_code_location_t loc = {
+        source_position(p, used->location.start),
+        source_position(p, PM_LOCATION_END(&used->location)),
+    };
+    parse3_compile_error_at(p, p->ruby_sourceline, &loc, error);
+#endif
+}
+
+static int
+numparam_nested_p(struct parser_params *p)
+{
+    struct local_vars *local = p->lvtbl;
+    pm_node_t *outer = local->numparam.outer;
+    pm_node_t *inner = local->numparam.inner;
+    if (outer || inner) {
+        implicit_parameter_error(p, outer ? outer : inner,
+                                 outer ? "numbered parameter is already used in outer block" :
+                                         "numbered parameter is already used in inner block",
+                                 "numbered parameter is already used here");
+        return 1;
+    }
+    return 0;
+}
+
+static int
+numparam_used_p(struct parser_params *p)
+{
+    pm_node_t *numparam = p->lvtbl->numparam.current;
+    if (numparam) {
+        implicit_parameter_error(p, numparam, "'it' is not allowed when a numbered parameter is already used",
+                                 "numbered parameter is already used here");
+        return 1;
+    }
+    return 0;
+}
+
+static int
+it_used_p(struct parser_params *p)
+{
+    pm_node_t *it = p->lvtbl->it;
+    if (it) {
+        implicit_parameter_error(p, it, "numbered parameters are not allowed when 'it' is already used",
+                                 "'it' is already used here");
+        return 1;
+    }
+    return 0;
+}
+
 static pm_node_t *
-p3_read(struct parser_params *p, ID id, bool variable_call, pm_location_t loc)
+gettable(struct parser_params *p, ID id, const YYLTYPE *location)
 {
     struct parse3_data *q = p->prism;
-    if (!id) return NULL;
+    pm_location_t loc = *location;
+    if (!id) return 0;
     switch (id) {
       case keyword_nil:
         return (pm_node_t *)NEW_PM_NODE(nil, NIL, loc);
@@ -13086,37 +13251,70 @@ p3_read(struct parser_params *p, ID id, bool variable_call, pm_location_t loc)
         return &node->base;
       }
     }
-    return p3_reference(p, id, id_type(id), false, variable_call, loc);
+    int type = id_type(id);
+    if (type == ID_LOCAL) {
+        ID *used = 0;
+        if (dyna_in_block(p) && dvar_defined_ref(p, id, &used)) {
+            if (NUMPARAM_ID_P(id) && (numparam_nested_p(p) || it_used_p(p))) return 0;
+        }
+        else if (!local_id_ref(p, id, &used) && !local_id_in_options(p, id)) {
+            if (dyna_in_block(p) && NUMPARAM_ID_P(id) &&
+                parser_numbered_param(p, NUMPARAM_ID_TO_IDX(id))) {
+                if (numparam_nested_p(p) || it_used_p(p)) return 0;
+                pm_node_t *node = p3_reference(p, id, type, false, loc);
+                if (!p->lvtbl->numparam.current) p->lvtbl->numparam.current = node;
+                return node;
+            }
+            if (dyna_in_block(p) && id == idIt &&
+                !(DVARS_TERMINAL_P(p->lvtbl->args) || DVARS_TERMINAL_P(p->lvtbl->args->prev))) {
+                if (numparam_used_p(p)) return 0;
+                if (p->max_numparam == ORDINAL_PARAM) {
+                    compile_error(p, "ordinary parameter is defined");
+                    return 0;
+                }
+                if (!p->it_id) {
+                    p->it_id = idItImplicit;
+                    vtable_add(p->lvtbl->args, p->it_id);
+                }
+                pm_node_t *node = (pm_node_t *)NEW_PM_NODE(it_local_variable_read, IT_LOCAL_VARIABLE_READ, loc);
+                if (!p->lvtbl->it) p->lvtbl->it = node;
+                return node;
+            }
+            return NEW_VCALL(id, location);
+        }
+        if (used) *used |= LVAR_USED;
+    }
+    else if (type == ID_INTERNAL && !lvar_defined(p, id))
+        return NEW_VCALL(id, location);
+    return p3_reference(p, id, type, false, loc);
 }
 
 static pm_node_t *
-p3_reference(struct parser_params *p, ID id, int type, bool target, bool variable_call, pm_location_t loc)
+new_local_target(struct parser_params *p, ID id, pm_constant_id_t name, pm_location_t loc)
+{
+    struct parse3_data *q = p->prism;
+    if (dyna_in_block(p) && NUMPARAM_ID_P(id)) {
+        if (p->max_numparam > NO_PARAM)
+            compile_error(p, "Can't assign to numbered parameter _%d", NUMPARAM_ID_TO_IDX(id));
+        else
+            numparam_name(p, id);
+        return NEW_ERROR(&loc);
+    }
+    bool declaration = !lvar_defined(p, id);
+    if (declaration) local_var(p, id);
+    pm_local_variable_target_node_t *n = NEW_PM_NODE(local_variable_target, LOCAL_VARIABLE_TARGET, loc);
+    n->name = name;
+    /* Preserve lexical declaration order until scope resolution. An
+     * outer assignment appearing later must not capture this local. */
+    n->depth = declaration ? UINT32_MAX : 0;
+    return &n->base;
+}
+
+static pm_node_t *
+p3_reference(struct parser_params *p, ID id, int type, bool target, pm_location_t loc)
 {
     struct parse3_data *q = p->prism;
     pm_constant_id_t name = p3_name(q, id);
-    if (type == ID_LOCAL) {
-        if (target && NUMPARAM_ID_P(id)) {
-            if (dyna_in_block(p) && dvar_curr(p, id))
-                compile_error(p, "Can't assign to numbered parameter _%d", NUMPARAM_ID_TO_IDX(id));
-            else numparam_name(p, id);
-        }
-        if (!target) {
-            ID *used = NULL;
-            if (dyna_in_block(p)) {
-                dvar_defined_ref(p, id, &used);
-                if (NUMPARAM_ID_P(id) && !dvar_curr(p, id)) vtable_add(p->lvtbl->args, id);
-            }
-            else local_id_ref(p, id, &used);
-            if (used) *used |= LVAR_USED;
-        }
-    }
-    if (variable_call && (type == ID_LOCAL || type == ID_INTERNAL) && !lvar_defined(p, id)) {
-        pm_call_node_t *call = NEW_PM_NODE(call, CALL, loc);
-        call->name = name;
-        call->message_loc = loc;
-        call->base.flags = PM_CALL_NODE_FLAGS_VARIABLE_CALL | PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
-        return &call->base;
-    }
     switch (type) {
 #define P3_READ_CASE(type_id, type, upper)                                                       \
     case type_id: {                                                                              \
@@ -13135,16 +13333,7 @@ p3_reference(struct parser_params *p, ID id, int type, bool target, bool variabl
       P3_READ_CASE(ID_GLOBAL, global_variable, GLOBAL_VARIABLE)
 #undef P3_READ_CASE
       default: {
-        if (target) {
-            bool declaration = !lvar_defined(p, id);
-            if (declaration) local_var(p, id);
-            pm_local_variable_target_node_t *n = NEW_PM_NODE(local_variable_target, LOCAL_VARIABLE_TARGET, loc);
-            n->name = name;
-            /* Preserve lexical declaration order until scope resolution. An
-             * outer assignment appearing later must not capture this local. */
-            n->depth = declaration ? UINT32_MAX : 0;
-            return &n->base;
-        }
+        if (target) return new_local_target(p, id, name, loc);
         pm_local_variable_read_node_t *n = NEW_PM_NODE(local_variable_read, LOCAL_VARIABLE_READ, loc);
         n->name = name;
         return &n->base;
@@ -13905,7 +14094,6 @@ struct p3_scope {
     struct parse3_data *data;
     struct p3_scope *outer;
     pm_constant_id_list_t *locals;
-    bool numbered;
 };
 static pm_constant_id_list_t *
 p3_scope_locals(pm_node_t *node)
@@ -13979,92 +14167,6 @@ p3_visit_inner(pm_node_t *node, pm_visit_callback_t visitor, void *data)
       default:
         pm_visit_child_nodes(node, visitor, data);
         break;
-    }
-}
-
-struct p3_implicit {
-    struct parse3_data *data;
-    uint8_t maximum;
-    bool it, ordinary;
-};
-static pm_visit_result_t
-p3_implicit_read(const pm_node_t *raw, void *opaque)
-{
-    struct p3_implicit *state = opaque;
-    pm_node_t *node = (pm_node_t *)raw;
-    if (p3_scope_locals(node)) {
-        p3_visit_outer(node, p3_implicit_read, opaque);
-        return PM_VISIT_SKIP;
-    }
-    if ((node->type == PM_CALL_NODE && (node->flags & PM_CALL_NODE_FLAGS_VARIABLE_CALL)) ||
-        node->type == PM_LOCAL_VARIABLE_READ_NODE) {
-        pm_constant_id_t identifier = node->type == PM_CALL_NODE
-                                          ? ((pm_call_node_t *)node)->name
-                                          : ((pm_local_variable_read_node_t *)node)->name;
-        const pm_constant_t *constant =
-            pm_parser_constant_at(state->data->parser, pm_constant_id_index(identifier));
-        const uint8_t *name = pm_constant_start(constant);
-        size_t length = pm_constant_length(constant);
-        if (length == 2 && name[0] == '_' && name[1] >= '1' && name[1] <= '9') {
-            if (state->ordinary)
-                rb_raise(rb_eSyntaxError,
-                         "ordinary parameter is defined");
-            if (state->it) rb_raise(rb_eSyntaxError, "'it' is already used");
-            uint8_t number = name[1] - '0';
-            if (number > state->maximum)
-                state->maximum = number;
-            pm_constant_id_t id = identifier;
-            pm_local_variable_read_node_t *read = (pm_local_variable_read_node_t *)node;
-            read->base.type = PM_LOCAL_VARIABLE_READ_NODE;
-            read->base.flags &= PM_NODE_FLAG_NEWLINE;
-            read->name = id;
-            read->depth = 0;
-        }
-        else if (node->type == PM_CALL_NODE && length == 2 && name[0] == 'i' && name[1] == 't') {
-            if (state->ordinary)
-                rb_raise(rb_eSyntaxError, "ordinary parameter is defined");
-            if (state->maximum) rb_raise(rb_eSyntaxError, "numbered parameter is already used");
-            state->it = true;
-            node->type = PM_IT_LOCAL_VARIABLE_READ_NODE;
-            node->flags &= PM_NODE_FLAG_NEWLINE;
-        }
-    }
-    return PM_VISIT_DESCEND;
-}
-static void
-p3_implicit_parameters(struct parse3_data *q, pm_node_t *scope)
-{
-    pm_node_t **parameters, *body;
-    if (scope->type == PM_BLOCK_NODE) {
-        pm_block_node_t *n = (pm_block_node_t *)scope;
-        parameters = &n->parameters;
-        body = n->body;
-    }
-    else {
-        pm_lambda_node_t *n = (pm_lambda_node_t *)scope;
-        parameters = &n->parameters;
-        body = n->body;
-    }
-    struct p3_implicit state = {q, 0, false, *parameters != NULL};
-    if (*parameters) pm_visit_node(*parameters, p3_implicit_read, &state);
-    if (body)
-        pm_visit_node(body, p3_implicit_read, &state);
-    if (state.ordinary)
-        return;
-    if (state.maximum && state.it)
-        rb_raise(rb_eSyntaxError, "parse3.y: numbered parameters and it cannot be combined");
-    pm_constant_id_list_t *locals = p3_scope_locals(scope);
-    if (state.maximum) {
-        pm_numbered_parameters_node_t *n = NEW_PM_NODE(numbered_parameters, NUMBERED_PARAMETERS, scope->location);
-        n->maximum = state.maximum;
-        *parameters = &n->base;
-        for (uint8_t i = 1; i <= state.maximum; i++) {
-            uint8_t text[2] = {'_', (uint8_t)('0' + i)};
-            pm_constant_id_list_append(q->arena, locals, pm_parser_constant_insert(q->parser, text, 2));
-        }
-    }
-    else if (state.it) {
-        *parameters = (pm_node_t *)NEW_PM_NODE(it_parameters, IT_PARAMETERS, scope->location);
     }
 }
 
@@ -14173,14 +14275,7 @@ p3_resolve(const pm_node_t *raw, void *data)
     pm_constant_id_list_t *locals = p3_scope_locals(node);
     if (locals) {
         bool block = node->type == PM_BLOCK_NODE || node->type == PM_LAMBDA_NODE;
-        if (block)
-            p3_implicit_parameters(scope->data, node);
-        pm_node_t *parameters = node->type == PM_BLOCK_NODE ? ((pm_block_node_t *)node)->parameters :
-            node->type == PM_LAMBDA_NODE ? ((pm_lambda_node_t *)node)->parameters : NULL;
-        bool numbered = parameters && parameters->type == PM_NUMBERED_PARAMETERS_NODE;
-        if (numbered && scope->numbered)
-            parse3_error_at(scope->data->ruby_parser, node->location, "numbered parameter is already used");
-        struct p3_scope child = {scope->data, block ? scope : NULL, locals, block && (scope->numbered || numbered)};
+        struct p3_scope child = {scope->data, block ? scope : NULL, locals};
         p3_visit_outer(node, p3_resolve, scope);
         p3_visit_inner(node, p3_collect, &child);
         p3_visit_inner(node, p3_resolve, &child);
@@ -14417,29 +14512,27 @@ p3_match_write(struct parser_params *p, pm_call_node_t *call, const pm_regexp_ma
         p3_value_t name = p3_text_new(q, (const char *)capture->name, capture->length);
         ID id;
         pm_constant_id_t constant;
-        bool duplicate, declaration;
-        pm_local_variable_target_node_t *target;
+        bool duplicate;
 
         name.token->encoding = p->enc;
         id = p3_text_intern(name);
         if (!rb_is_local_id(id) ||
             (rb_reserved_word(p3_text_ptr(name), (unsigned int)p3_text_size(name)) && !lvar_defined(p, id)))
             continue;
-        constant = p3_text_name(q, name);
         duplicate = false;
-        for (uint32_t j = 0; j < node->targets.size; j++)
-            if (((pm_local_variable_target_node_t *)node->targets.nodes[j])->name == constant) {
+        for (size_t j = 0; j < i; j++) {
+            const pm_regexp_capture_t *previous = &match->captures[j];
+            if (previous->length == capture->length && memcmp(previous->name, capture->name, capture->length) == 0) {
                 duplicate = true;
                 break;
             }
+        }
         if (duplicate)
             continue;
-        declaration = !lvar_defined(p, id);
-        if (declaration) local_var(p, id);
-        target = NEW_PM_NODE(local_variable_target, LOCAL_VARIABLE_TARGET, capture->location);
-        target->name = constant;
-        target->depth = declaration ? UINT32_MAX : 0;
-        pm_node_list_append(q->arena, &node->targets, &target->base);
+        constant = p3_text_name(q, name);
+        pm_node_t *target = new_local_target(p, id, constant, capture->location);
+        if (target->type == PM_LOCAL_VARIABLE_TARGET_NODE)
+            pm_node_list_append(q->arena, &node->targets, target);
     }
     return node->targets.size ? &node->base : &call->base;
 }
@@ -14592,7 +14685,7 @@ value_expr(struct parser_params *p, pm_node_t *node)
             source_position(p, location->start),
             source_position(p, PM_LOCATION_END(location)),
         };
-        parse3_compile_error_at(p, &loc, rb_str_new_cstr("void value expression"));
+        parse3_compile_error_at(p, loc.end_pos.lineno, &loc, rb_str_new_cstr("void value expression"));
 #endif
         return FALSE;
     }
@@ -14992,7 +15085,8 @@ new_pinned_variable(struct parser_params *p, ID id, const YYLTYPE *location,
 {
     struct parse3_data *q = p->prism;
     pm_pinned_variable_node_t *node = NEW_PM_NODE(pinned_variable, PINNED_VARIABLE, *location);
-    node->variable = p3_read(p, id, true, *name_location);
+    node->variable = gettable(p, id, name_location);
+    if (!node->variable) node->variable = NEW_ERROR(name_location);
     node->operator_loc = *operator;
     return &node->base;
 }
@@ -15000,7 +15094,12 @@ new_pinned_variable(struct parser_params *p, ID id, const YYLTYPE *location,
 static pm_node_t *
 new_vcall(struct parser_params *p, ID id, const YYLTYPE *location)
 {
-    return p3_read(p, id, true, *location);
+    struct parse3_data *q = p->prism;
+    pm_call_node_t *call = NEW_PM_NODE(call, CALL, *location);
+    call->name = p3_name(q, id);
+    call->message_loc = *location;
+    call->base.flags = PM_CALL_NODE_FLAGS_VARIABLE_CALL | PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
+    return &call->base;
 }
 
 static pm_node_t *
@@ -15128,7 +15227,7 @@ new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *p
     bool path = (kind == P3_TOP_CONST_REF) || (kind == P3_TOP_CONST_FIELD) || (kind == P3_CONST_PATH_REF) || (kind == P3_CONST_PATH_FIELD);
     bool target = (kind == P3_TOP_CONST_FIELD) || (kind == P3_CONST_PATH_FIELD);
     if (!path)
-        return p3_read(p, name, false, *name_location);
+        return gettable(p, name, name_location);
     pm_constant_path_node_t *n = NEW_PM_NODE(constant_path, CONSTANT_PATH, loc);
     n->parent = parent;
     n->name = p3_name(q, name);
@@ -15317,9 +15416,9 @@ new_assoc(struct parser_params *p, pm_node_t *key_value, pm_node_t *value_value,
         ID id = rb_intern3((const char *)pm_string_source(&key->unescaped),
                            pm_string_length(&key->unescaped), p->enc);
         pm_implicit_node_t *implicit = NEW_PM_NODE(implicit, IMPLICIT, key->base.location);
-        implicit->value = p3_read(p, id, true, key->content_loc);
-        if (implicit->value)
-            implicit->value->location = key->base.location;
+        implicit->value = gettable(p, id, &key->content_loc);
+        if (!implicit->value) implicit->value = NEW_ERROR(&key->content_loc);
+        implicit->value->location = key->base.location;
         n->value = &implicit->base;
     }
     n->base.location = p3_join(n->key->location, n->value ? n->value->location : loc);
@@ -15862,12 +15961,37 @@ new_block_parameters(struct parser_params *p, pm_parameters_node_t *parameters, 
     return (pm_node_t *)n;
 }
 
+static pm_node_t *
+args_with_numbered(struct parser_params *p, pm_node_t *args, int max_numparam, ID it_id, const YYLTYPE *loc)
+{
+    struct parse3_data *q = p->prism;
+    if (max_numparam > NO_PARAM) {
+        pm_numbered_parameters_node_t *node = NEW_PM_NODE(numbered_parameters, NUMBERED_PARAMETERS, *loc);
+        node->maximum = max_numparam;
+        return &node->base;
+    }
+    if (it_id) return (pm_node_t *)NEW_PM_NODE(it_parameters, IT_PARAMETERS, *loc);
+    return args;
+}
+
+static void
+numbered_parameter_locals(struct parser_params *p, pm_constant_id_list_t *locals, pm_node_t *parameters)
+{
+    if (parameters && parameters->type == PM_NUMBERED_PARAMETERS_NODE) {
+        const pm_numbered_parameters_node_t *numbered = (const pm_numbered_parameters_node_t *)parameters;
+        for (int i = 0; i < numbered->maximum; i++) {
+            pm_constant_id_list_append(p->prism->arena, locals, p3_name(p->prism, p->lvtbl->args->tbl[i]));
+        }
+    }
+}
+
 static pm_block_node_t *
 new_iter(struct parser_params *p, enum p3_brace_block_kind kind, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = *location;
     pm_block_node_t *n = NEW_PM_NODE(block, BLOCK, loc);
+    numbered_parameter_locals(p, &n->locals, parameters_value);
     n->parameters = parameters_value;
     n->body = body_value;
     if (n->body && n->body->type == PM_STATEMENTS_NODE && !((pm_statements_node_t *)n->body)->body.size)
@@ -15879,6 +16003,7 @@ static pm_node_t *
 new_lambda(struct parser_params *p, pm_node_t *parameters_value, pm_lambda_node_t *n, const YYLTYPE *location,
            const YYLTYPE *operator)
 {
+    numbered_parameter_locals(p, &n->locals, parameters_value);
     n->parameters = parameters_value;
     n->base.location = *location;
     n->operator_loc = *operator;
@@ -15892,6 +16017,7 @@ new_def_head(struct parser_params *p, pm_node_t *receiver, ID name,
     struct def_head *head = PM_ARENA_ALLOC(p->prism->arena, struct def_head);
     *head = (struct def_head){
         .receiver = receiver, .name = name, .ctxt = ctxt, .keyword_loc = *keyword,
+        .numparam_save = numparam_push(p), .max_numparam = p->max_numparam,
         .operator_loc = operator_location ? *operator_location : NULL_LOC, .name_loc = *name_location
     };
     return head;
@@ -16305,17 +16431,12 @@ new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *ele
             if (!assoc->value) {
                 pm_symbol_node_t *symbol = (pm_symbol_node_t *)key;
                 pm_location_t name_loc = symbol->content_loc;
-                pm_local_variable_target_node_t *target =
-                    NEW_PM_NODE(local_variable_target, LOCAL_VARIABLE_TARGET, name_loc);
-                target->name = pm_parser_constant_insert(q->parser, pm_string_source(&symbol->unescaped),
-                                                         pm_string_length(&symbol->unescaped));
-                pm_implicit_node_t *implicit = NEW_PM_NODE(implicit, IMPLICIT, name_loc);
-                implicit->value = &target->base;
-                assoc->value = &implicit->base;
+                pm_constant_id_t name = pm_parser_constant_insert(q->parser, pm_string_source(&symbol->unescaped),
+                                                                  pm_string_length(&symbol->unescaped));
                 ID id = rb_intern_str(pattern_key_string(p, key));
-                bool declaration = !lvar_defined(p, id);
-                if (declaration) local_var(p, id);
-                target->depth = declaration ? UINT32_MAX : 0;
+                pm_implicit_node_t *implicit = NEW_PM_NODE(implicit, IMPLICIT, name_loc);
+                implicit->value = new_local_target(p, id, name, name_loc);
+                assoc->value = &implicit->base;
             }
             pm_node_list_append(q->arena, &n->elements, &assoc->base);
         }
@@ -16353,15 +16474,14 @@ parse3_compile_error(struct parser_params *p, const char *format, ...)
     ripper_dispatch1(p, rb_intern("compile_error"), message);
     p->error_p = true;
 #else
-    parse3_compile_error_at(p, NULL, message);
+    parse3_compile_error_at(p, p->ruby_sourceline, NULL, message);
 #endif
 }
 
 #ifndef RIPPER
 static void
-parse3_compile_error_at(struct parser_params *p, const rb_code_location_t *loc, VALUE message)
+parse3_compile_error_at(struct parser_params *p, int lineno, const rb_code_location_t *loc, VALUE message)
 {
-    int lineno = loc ? loc->end_pos.lineno : p->ruby_sourceline;
     VALUE error = rb_sprintf("%s:%d: %s\n", p->ruby_sourcefile, lineno, StringValueCStr(message));
     rb_enc_associate(error, p->enc);
     if (p->lex.lastline && (!loc || loc->beg_pos.lineno == p->ruby_sourceline)) {
