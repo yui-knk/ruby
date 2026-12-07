@@ -14631,13 +14631,7 @@ value_expr_check(struct parser_params *p, pm_node_t *node, pm_node_t *void_node)
             return NULL;
         for (uint32_t i = 0; i + 1 < body->size; i++) {
             pm_node_t *vn = value_expr_check(p, body->nodes[i], NULL);
-            if (vn) {
-                /* NODE_BLOCK returns a void non-final statement before consulting the
-                 * saved branch. Apply that precedence to diagnostics involving ensure. */
-                if (!void_node || vn->type == PM_ENSURE_NODE || void_node->type == PM_ENSURE_NODE)
-                    return vn;
-                return void_node;
-            }
+            if (vn) return vn;
         }
         return value_expr_check(p, body->nodes[body->size - 1], void_node);
       }
