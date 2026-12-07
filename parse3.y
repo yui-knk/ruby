@@ -640,8 +640,6 @@ struct local_vars {
     struct vtable *past;
 # endif
     struct local_vars *prev;
-    struct lex_context ctxt;
-    bool has_saved_ctxt;
 };
 
 
@@ -1232,7 +1230,7 @@ static VALUE formal_argument_error(struct parser_params *p, ID id);
 static ID shadowing_lvar(struct parser_params *p, ID name);
 static void new_bv(struct parser_params *p, ID name);
 
-static void local_push(struct parser_params *p, int toplevel_scope, bool save_ctxt);
+static void local_push(struct parser_params*,int);
 static void local_pop(struct parser_params *p);
 static void local_var(struct parser_params *p, ID id);
 static void arg_var(struct parser_params *p, ID id);
@@ -1517,7 +1515,7 @@ endless_method_name(struct parser_params *p, ID mid, const YYLTYPE *loc)
         else { \
             p->ctxt.cant_return = 1; \
         } \
-        local_push(p, 0, false); \
+        local_push(p, 0); \
     } while (0)
 
 #ifdef RIPPER
@@ -2535,7 +2533,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %%
 program		:  {
                         SET_LEX_STATE(EXPR_BEG);
-                        local_push(p, ifndef_ripper(1)+0, true);
+                        local_push(p, ifndef_ripper(1)+0);
                         /* jumps are possible in the top-level loop. */
                         if (!ifndef_ripper((p->prism->parser->command_line & (PM_OPTIONS_COMMAND_LINE_N | PM_OPTIONS_COMMAND_LINE_P))) + 0)
                             init_block_exit(p);
@@ -2840,7 +2838,7 @@ expr		: command_call
 def_name	: fname
                     {
                         numparam_name(p, $fname);
-                        local_push(p, 0, false);
+                        local_push(p, 0);
                         p->ctxt.in_def = 1;
                         p->ctxt.in_rescue = before_rescue;
                         p->ctxt.cant_return = 0;
@@ -11855,7 +11853,7 @@ warn_unused_var(struct parser_params *p, struct local_vars *local)
 }
 
 static void
-local_push(struct parser_params *p, int toplevel_scope, bool save_ctxt)
+local_push(struct parser_params *p, int toplevel_scope)
 {
     struct local_vars *local;
     int inherits_dvars = toplevel_scope && compile_for_eval;
@@ -11866,8 +11864,6 @@ local_push(struct parser_params *p, int toplevel_scope, bool save_ctxt)
 #endif
 
     local = ALLOC(struct local_vars);
-    local->has_saved_ctxt = save_ctxt;
-    if (save_ctxt) local->ctxt = p->ctxt;
     local->prev = p->lvtbl;
     local->args = vtable_alloc(0);
     local->vars = vtable_alloc(inherits_dvars ? DVARS_INHERIT : DVARS_TOPSCOPE);
@@ -11910,9 +11906,6 @@ static void
 local_pop(struct parser_params *p)
 {
     struct local_vars *local = p->lvtbl->prev;
-    if (p->lvtbl->has_saved_ctxt) {
-        p->ctxt = p->lvtbl->ctxt;
-    }
     if (p->lvtbl->used) {
         warn_unused_var(p, p->lvtbl);
     }
