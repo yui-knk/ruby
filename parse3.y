@@ -11817,13 +11817,13 @@ new_bodystmt(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_value, 
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = *location;
-    if (!rescue_value && !otherwise_value && !ensure)
+    if (!rescue_value && !ensure)
         return body;
     pm_begin_node_t *n = NEW_PM_NODE(begin, BEGIN, loc);
     n->statements = p3_statements(q, p3_from_node(body));
     n->rescue_clause = (pm_rescue_node_t *)rescue_value;
     n->ensure_clause = (pm_ensure_node_t *)ensure;
-    if (otherwise_value) {
+    if (rescue_value && otherwise_value) {
         pm_else_node_t *otherwise = NEW_PM_NODE(else, ELSE, node_location(otherwise_value));
         otherwise->statements = p3_statements(q, p3_from_node(otherwise_value));
         otherwise->else_keyword_loc = optional_location(else_keyword);

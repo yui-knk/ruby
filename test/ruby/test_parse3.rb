@@ -146,6 +146,16 @@ class TestParse3 < Test::Unit::TestCase
                       '', ['done'], [], success: true)
   end
 
+  def test_else_without_rescue_recovery
+    source = "if begin /x/; else /z/; end; end\n"
+    assert_in_out_err(['--parser=parse3.y', '-cw'], source, success: false) do |out, err, status|
+      assert_empty out
+      assert_equal 1, status.exitstatus
+      assert_equal ['-:1: warning: regex literal in condition'], err.grep(/warning:/)
+      assert_match(/else without rescue is useless \(SyntaxError\)/, err[1])
+    end
+  end
+
   def test_match_and_capture_operators
     ['/(?<x>a)/ =~ s; x', 's =~ /(?<x>a)/', '/(?<x>a)/ !~ s',
      'case x; in Integer => n; n; end',
