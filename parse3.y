@@ -14144,6 +14144,7 @@ p3_local_name(pm_node_t *node, uint32_t **depth)
     }
 }
 
+#ifndef RIPPER
 static pm_constant_id_t
 p3_parameter_name(const pm_node_t *node)
 {
@@ -14165,31 +14166,10 @@ p3_parameter_name(const pm_node_t *node)
     }
 }
 
-struct p3_repeated_parameters {
-    struct parse3_data *data;
-    pm_constant_id_list_t names;
-};
-static pm_visit_result_t
-p3_repeated_parameter(const pm_node_t *raw, void *opaque)
-{
-    pm_node_t *node = (pm_node_t *)raw;
-    struct p3_repeated_parameters *state = opaque;
-    if (p3_scope_locals(node))
-        return PM_VISIT_SKIP;
-    pm_constant_id_t name = p3_parameter_name(node);
-    if (name) {
-        if (p3_has_local(&state->names, name))
-            node->flags |= PM_PARAMETER_FLAGS_REPEATED_PARAMETER;
-        else
-            pm_constant_id_list_append(state->data->arena, &state->names, name);
-    }
-    return PM_VISIT_DESCEND;
-}
-
-#ifndef RIPPER
 struct p3_local_table {
     pm_arena_t *arena;
     pm_constant_id_list_t *locals;
+    pm_constant_id_list_t parameter_names;
 };
 
 static pm_visit_result_t
@@ -14202,7 +14182,15 @@ p3_collect(const pm_node_t *raw, void *data)
         return PM_VISIT_SKIP;
     }
     pm_constant_id_t name = p3_parameter_name(node);
-    if (!name) {
+    if (name) {
+        if (p3_has_local(&table->parameter_names, name)) {
+            node->flags |= PM_PARAMETER_FLAGS_REPEATED_PARAMETER;
+        }
+        else {
+            pm_constant_id_list_append(table->arena, &table->parameter_names, name);
+        }
+    }
+    else {
         if (node->type == PM_LOCAL_VARIABLE_READ_NODE) return PM_VISIT_DESCEND;
         uint32_t *depth;
         name = p3_local_name(node, &depth);
@@ -14218,7 +14206,7 @@ static void
 scope_local_tbl(struct parser_params *p, pm_node_t *node)
 {
     if (p->error_p) return;
-    struct p3_local_table table = {p->prism->arena, p3_scope_locals(node)};
+    struct p3_local_table table = {p->prism->arena, p3_scope_locals(node), {0}};
     p3_visit_inner(node, p3_collect, &table);
 }
 #else
@@ -14819,25 +14807,23 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         }
         break;
       }
-      case PM_PARAMETERS_NODE:
-      case PM_BLOCK_PARAMETERS_NODE: {
-        struct p3_repeated_parameters state = {q, {0}};
-        pm_visit_child_nodes(node, p3_repeated_parameter, &state);
-        if (node->type == PM_PARAMETERS_NODE) {
-            pm_parameters_node_t *n = (pm_parameters_node_t *)node;
-            pm_location_t loc = {0};
-            pm_node_list_t *lists[] = {&n->requireds, &n->optionals, &n->posts, &n->keywords};
-            for (size_t i = 0; i < 4; i++)
-                for (uint32_t j = 0; j < lists[i]->size; j++)
-                    loc = p3_join(loc, lists[i]->nodes[j]->location);
-            if (n->rest)
-                loc = p3_join(loc, n->rest->location);
-            if (n->keyword_rest)
-                loc = p3_join(loc, n->keyword_rest->location);
-            if (n->block)
-                loc = p3_join(loc, n->block->location);
-            node->location = loc;
+      case PM_PARAMETERS_NODE: {
+        pm_parameters_node_t *n = (pm_parameters_node_t *)node;
+        pm_location_t loc = {0};
+        pm_node_list_t *lists[] = {&n->requireds, &n->optionals, &n->posts, &n->keywords};
+        for (size_t i = 0; i < 4; i++)
+            for (uint32_t j = 0; j < lists[i]->size; j++)
+                loc = p3_join(loc, lists[i]->nodes[j]->location);
+        if (n->rest) {
+            loc = p3_join(loc, n->rest->location);
         }
+        if (n->keyword_rest) {
+            loc = p3_join(loc, n->keyword_rest->location);
+        }
+        if (n->block) {
+            loc = p3_join(loc, n->block->location);
+        }
+        node->location = loc;
         break;
       }
       case PM_ARGUMENTS_NODE: {
