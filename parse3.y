@@ -14112,6 +14112,7 @@ struct p3_dedent {
 };
 
 struct p3_scope {
+    struct parse3_data *data;
     struct p3_scope *outer;
     pm_constant_id_list_t *locals;
     bool in_parameter_default;
@@ -14299,40 +14300,21 @@ scope_local_tbl(struct parser_params *p, pm_node_t *node)
 #define scope_local_tbl(p, node) ((void)0)
 #endif
 
-static pm_visit_result_t
-p3_resolve(const pm_node_t *raw, void *data)
+static void
+resolve_local_depth(pm_node_t *node, const struct p3_scope *scope)
 {
-    pm_node_t *node = (pm_node_t *)raw;
-    struct p3_scope *scope = data;
-    pm_constant_id_list_t *locals = p3_scope_locals(node);
-    if (locals) {
-        bool block = node->type == PM_BLOCK_NODE || node->type == PM_LAMBDA_NODE;
-        struct p3_scope child = {block ? scope : NULL, locals, block && scope->in_parameter_default};
-        p3_visit_outer(node, p3_resolve, scope);
-        p3_visit_inner(node, p3_resolve, &child);
-        return PM_VISIT_SKIP;
-    }
-    if (node->type == PM_OPTIONAL_PARAMETER_NODE || node->type == PM_OPTIONAL_KEYWORD_PARAMETER_NODE) {
-        /* Later parameters and block locals may shadow names in this default. */
-        struct p3_scope defaults = *scope;
-        defaults.in_parameter_default = true;
-        pm_visit_child_nodes(node, p3_resolve, &defaults);
-        return PM_VISIT_SKIP;
-    }
-    if (!scope->in_parameter_default) return PM_VISIT_DESCEND;
     bool parameter;
     uint32_t *depth;
     pm_constant_id_t name = p3_local_name(node, &parameter, &depth);
     if (depth && name) {
         /* An eval local outside this AST keeps the depth found during parsing. */
         uint32_t level = 0;
-        for (struct p3_scope *s = scope; s; s = s->outer, level++)
+        for (const struct p3_scope *s = scope; s; s = s->outer, level++)
             if (p3_has_local(s->locals, name)) {
                 *depth = level;
                 break;
             }
     }
-    return PM_VISIT_DESCEND;
 }
 
 static void
@@ -14840,7 +14822,24 @@ static pm_visit_result_t
 p3_finalize(const pm_node_t *raw, void *opaque)
 {
     pm_node_t *node = (pm_node_t *)raw;
-    struct parse3_data *q = opaque;
+    struct p3_scope *scope = opaque;
+    struct parse3_data *q = scope->data;
+    pm_constant_id_list_t *locals = p3_scope_locals(node);
+    if (locals) {
+        bool block = node->type == PM_BLOCK_NODE || node->type == PM_LAMBDA_NODE;
+        struct p3_scope child = {q, block ? scope : NULL, locals, block && scope->in_parameter_default};
+        p3_visit_outer(node, p3_finalize, scope);
+        p3_visit_inner(node, p3_finalize, &child);
+        return PM_VISIT_SKIP;
+    }
+    if (node->type == PM_OPTIONAL_PARAMETER_NODE || node->type == PM_OPTIONAL_KEYWORD_PARAMETER_NODE) {
+        /* Later parameters and block locals may shadow names in this default. */
+        struct p3_scope defaults = *scope;
+        defaults.in_parameter_default = true;
+        pm_visit_child_nodes(node, p3_finalize, &defaults);
+        return PM_VISIT_SKIP;
+    }
+    if (scope->in_parameter_default) resolve_local_depth(node, scope);
     switch (node->type) {
       case PM_SYMBOL_NODE: {
         pm_symbol_node_t *symbol = (pm_symbol_node_t *)node;
@@ -14898,7 +14897,7 @@ p3_finalize(const pm_node_t *raw, void *opaque)
       }
       case PM_PARAMETERS_NODE:
       case PM_BLOCK_PARAMETERS_NODE: {
-        struct p3_repeated_parameters state = {opaque, {0}};
+        struct p3_repeated_parameters state = {q, {0}};
         pm_visit_child_nodes(node, p3_repeated_parameter, &state);
         if (node->type == PM_PARAMETERS_NODE) {
             pm_parameters_node_t *n = (pm_parameters_node_t *)node;
@@ -16668,10 +16667,9 @@ parse3_parse_body(VALUE owner)
                                       p->frozen_string_literal ? PM_OPTIONS_FROZEN_STRING_LITERAL_ENABLED :
                                       PM_OPTIONS_FROZEN_STRING_LITERAL_DISABLED;
     pm_node_t *root = q->result;
-    pm_visit_node(root, p3_finalize, q);
+    struct p3_scope top = {q, NULL, &((pm_program_node_t *)root)->locals};
+    pm_visit_child_nodes(root, p3_finalize, &top);
     pm_visit_node(root, parse3_literal_flags, q);
-    struct p3_scope top = {NULL, &((pm_program_node_t *)root)->locals};
-    pm_visit_child_nodes(root, p3_resolve, &top);
     if (q->parser->command_line & (PM_OPTIONS_COMMAND_LINE_N | PM_OPTIONS_COMMAND_LINE_P)) {
         pm_program_node_t *program = (pm_program_node_t *)root;
         program->statements = pm_parser_wrap_statements(q->parser, program->statements);
