@@ -14121,8 +14121,11 @@ cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool flip_f
 
       case PM_RANGE_NODE:
         if (flip_flop) {
-            cond0(p, ((pm_range_node_t *)node)->left, COND_IN_FF, false);
-            cond0(p, ((pm_range_node_t *)node)->right, COND_IN_FF, false);
+            pm_range_node_t *range = (pm_range_node_t *)node;
+            value_expr(p, range->left);
+            cond0(p, range->left, COND_IN_FF, false);
+            value_expr(p, range->right);
+            cond0(p, range->right, COND_IN_FF, false);
             node->type = PM_FLIP_FLOP_NODE;
         }
         break;
