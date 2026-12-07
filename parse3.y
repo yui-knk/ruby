@@ -1208,7 +1208,7 @@ static int id_is_var(struct parser_params *p, ID id);
 static int id_is_var(struct parser_params *p, ID id);
 
 RUBY_SYMBOL_EXPORT_BEGIN
-VALUE rb_parser_reg_compile(struct parser_params* p, VALUE str, int options);
+VALUE rb_parser_reg_compile_at(VALUE str, int options, const char *sourcefile, int sourceline);
 int rb_reg_fragment_setenc(struct parser_params*, rb_parser_string_t *, int);
 static enum lex_state_e parse3_trace_lex_state(struct parser_params *, enum lex_state_e, enum lex_state_e, int);
 static VALUE parse3_lex_state_name(struct parser_params *p, enum lex_state_e state);
@@ -10222,6 +10222,12 @@ ripper_regexp_value(rb_parser_string_t *string, int options)
     rb_node_regx_t node = { .string = string, .options = options & RE_OPTION_MASK };
     return rb_node_regx_string_val(&node.node);
 }
+#else
+VALUE
+rb_parser_reg_compile_at(VALUE str, int options, const char *sourcefile, int sourceline)
+{
+    return rb_reg_compile(str, options, sourcefile, sourceline);
+}
 #endif
 
 static VALUE
@@ -10229,12 +10235,8 @@ reg_compile(struct parser_params *p, const pm_string_t *unescaped, int options)
 {
     VALUE err = rb_errinfo();
     rb_parser_string_t string = regexp_string(p, unescaped, options);
-#ifdef RIPPER
-    VALUE re = ripper_regexp_value(&string, options);
-#else
-    VALUE re = rb_reg_compile(rb_str_new_parser_string(&string), options & RE_OPTION_MASK,
-                             p->ruby_sourcefile, p->ruby_sourceline);
-#endif
+    VALUE re = rb_parser_reg_compile_at(rb_str_new_parser_string(&string), options & RE_OPTION_MASK,
+                                        p->ruby_sourcefile, p->ruby_sourceline);
     if (NIL_P(re)) {
         VALUE m = rb_attr_get(rb_errinfo(), idMesg);
         rb_set_errinfo(err);

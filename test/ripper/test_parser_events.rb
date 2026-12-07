@@ -1279,6 +1279,16 @@ class TestRipper::ParserEvents < Test::Unit::TestCase
     assert_equal true, thru_regexp_literal
   end
 
+  def test_regexp_literal_warning_location
+    parser = TestRipper::DummyParser.new("\n/^(?:a?)?$/ =~ 'x'\n", "regexp.rb", 17)
+    parse = -> {parser.parse}
+    file, line = parse.source_location
+    warning = "warning: regular expression has redundant nested repeat operator '?': /^(?:a?)?$/\n"
+
+    assert_not_nil assert_warning("regexp.rb:18: #{warning}#{file}:#{line}: #{warning}", &parse)
+    assert_false parser.error?
+  end
+
   def test_regexp_literal_onig_error
     {
       "/(?<=a*)/\n" => [[:compile_error, 17, 9], [:on_regexp_literal, 17, 9], [:on_program, 17, 10]],
