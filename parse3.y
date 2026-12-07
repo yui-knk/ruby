@@ -13000,12 +13000,6 @@ p3_reference(struct parser_params *p, ID id, int type, bool target, bool variabl
         if (target) {
             bool declaration = !lvar_defined(p, id);
             if (declaration) local_var(p, id);
-            else {
-                ID *used = NULL;
-                if (dyna_in_block(p)) dvar_defined_ref(p, id, &used);
-                else local_id_ref(p, id, &used);
-                if (used) *used |= LVAR_USED;
-            }
             pm_local_variable_target_node_t *n = NEW_PM_NODE(local_variable_target, LOCAL_VARIABLE_TARGET, loc);
             n->name = name;
             /* Preserve lexical declaration order until scope resolution. An

@@ -184,6 +184,27 @@ class TestParse3 < Test::Unit::TestCase
     end
   end
 
+  def test_unused_local_variable_writes
+    source = <<~RUBY
+      def f
+        reassigned = 1
+        reassigned = 2
+        captured = 1
+        tap { captured = 2; nil }
+        read = 1
+        read = 2
+        incremented = 1
+        incremented += 1
+        consumed = 1
+        p(consumed = 2)
+        p(read)
+      end
+    RUBY
+    assert_in_out_err(['--parser=parse3.y', '-cw'], source, ['Syntax OK'],
+                      ['-:2: warning: assigned but unused variable - reassigned',
+                       '-:4: warning: assigned but unused variable - captured'], success: true)
+  end
+
   def test_endless_method_line_events
     assert_separately(['--parser=parse3.y'], <<~'RUBY')
       source = <<~'SOURCE'
