@@ -124,14 +124,12 @@ typedef struct {
     };
 } p3_value_t;
 
-/* Unfinished node lists use Prism's growable storage. Heterogeneous syntax
- * tuples (parameter tails and pattern components) use C values, never Ruby. */
+/* Preserve NULL slots during reductions. Once a list needs compaction,
+ * each conversion builds a separate array for its consumer. */
 struct p3_sequence {
-    bool nodes_only;
+    bool compact;
     pm_scratch_node_list_t nodes;
     pm_node_list_t finalized;
-    uint32_t size, capacity;
-    p3_value_t *values;
     pm_location_t opening, closing, trailing_comma;
 };
 
@@ -203,18 +201,16 @@ static inline p3_value_t p3_number(int n) { return (p3_value_t){.kind = P3_NUMBE
 static inline long
 p3_sequence_size(const struct p3_sequence *list)
 {
-    if (!list) return 0;
-    return list->nodes_only ? list->nodes.size : list->size;
+    return list ? list->nodes.size : 0;
 }
 
-static inline p3_value_t
+static inline pm_node_t *
 p3_sequence_at(const struct p3_sequence *list, long i)
 {
     long size = p3_sequence_size(list);
     if (i < 0) i += size;
-    if (i < 0 || i >= size) return P3_NONE;
-    if (list->nodes_only) return (p3_value_t){.kind = P3_NODE, .node = list->nodes.nodes[i]};
-    return list->values[i];
+    if (i < 0 || i >= size) return NULL;
+    return list->nodes.nodes[i];
 }
 
 static inline const char * p3_text_ptr(p3_value_t);
@@ -232,8 +228,8 @@ static inline p3_value_t p3_identity(p3_value_t v) { return v; }
 
 #define p3_semantic(v) _Generic((v), pm_node_t *: p3_from_node, struct p3_sequence *: p3_from_sequence, p3_value_t: p3_identity)(v)
 
-static struct p3_sequence *p3_sequence_push(struct parser_params *p, struct p3_sequence *list, p3_value_t item);
-static struct p3_sequence *p3_sequence_unshift(struct parser_params *p, struct p3_sequence *list, p3_value_t item);
+static struct p3_sequence *p3_sequence_push(struct parser_params *p, struct p3_sequence *list, pm_node_t *item);
+static struct p3_sequence *p3_sequence_unshift(struct parser_params *p, struct p3_sequence *list, pm_node_t *item);
 static struct p3_sequence *p3_sequence_concat(struct parser_params *p, struct p3_sequence *list, const struct p3_sequence *other);
 static struct p3_sequence *p3_sequence_dup(struct parser_params *p, const struct p3_sequence *list);
 static p3_value_t p3_text_new(struct parse3_data *q, const char *bytes, size_t length);
@@ -1463,7 +1459,7 @@ p3_pattern_prepend(struct parser_params *p, pm_node_t *pre_arg, struct p3_sequen
 {
     if (pre_arg) {
         if (pre_args) {
-            p3_sequence_unshift(p, pre_args, p3_from_node(pre_arg));
+            p3_sequence_unshift(p, pre_args, pre_arg);
         }
         else {
             pre_args = new_list_with_item(p, pre_arg);
@@ -2129,7 +2125,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 } p_kwarg
 %printer {
     long size = p3_sequence_size($$);
-    pm_node_t *node = size == 1 ? p3_to_node(p3_sequence_at($$, 0)) : NULL;
+    pm_node_t *node = size == 1 ? p3_sequence_at($$, 0) : NULL;
     if (!size || (node && node->type == PM_ELSE_NODE)) {
         p3_print_semantic(p, p3_from_node(node));
     }
@@ -10292,7 +10288,7 @@ block_append(struct parser_params *p, pm_node_t *statements, pm_node_t *statemen
 static struct p3_sequence *
 list_append(struct parser_params *p, struct p3_sequence *list, pm_node_t *item, const YYLTYPE *location)
 {
-    p3_sequence_push(p, list, p3_from_node(item));
+    p3_sequence_push(p, list, item);
     return list;
 }
 
@@ -11263,7 +11259,7 @@ logop(struct parser_params *p, ID id, pm_node_t *left, pm_node_t *right,
 static void
 no_blockarg(struct parser_params *p, struct p3_sequence *arguments)
 {
-    pm_node_t *last = p3_to_node(p3_sequence_at(arguments, -1));
+    pm_node_t *last = p3_sequence_at(arguments, -1);
     if (last && last->type == PM_BLOCK_ARGUMENT_NODE) {
         compile_error(p, "block argument should not be given");
     }
@@ -13061,40 +13057,29 @@ p3_segment_append(struct parse3_data *q, uint32_t start, uint32_t end, uint32_t 
 }
 
 static struct p3_sequence *
-p3_sequence_push(struct parser_params *p, struct p3_sequence *list, p3_value_t item)
+p3_sequence_push(struct parser_params *p, struct p3_sequence *list, pm_node_t *item)
 {
     list->trailing_comma = (pm_location_t){0};
-    if (list->nodes_only) {
-        if (item.kind == P3_NODE) {
-            pm_scratch_node_list_append(p->prism->arena, &list->nodes, item.node);
-            list->finalized = (pm_node_list_t){0};
-            return list;
-        }
-        list->size = list->nodes.size;
-        list->capacity = list->size;
-        list->values = PM_ARENA_ALLOC_ARRAY(p->prism->arena, p3_value_t, list->size);
-        for (uint32_t i = 0; i < list->size; i++) list->values[i] = p3_from_node(list->nodes.nodes[i]);
-        list->nodes_only = false;
+    if (!item && !list->compact) {
+        list->compact = true;
+        /* Compacted lists grow from their size at the first NULL slot. */
+        list->nodes.capacity = list->nodes.size;
     }
-    if (list->size == list->capacity) {
-        uint32_t capacity = list->capacity ? list->capacity * 2 : 4;
-        if (capacity < list->capacity) rb_raise(rb_eArgError, "parse3.y: list too large");
-        p3_value_t *values = PM_ARENA_ALLOC_ARRAY(p->prism->arena, p3_value_t, capacity);
-        if (list->size) memcpy(values, list->values, list->size * sizeof(*values));
-        list->values = values;
-        list->capacity = capacity;
+    if (list->compact && list->nodes.size == list->nodes.capacity && list->nodes.capacity > UINT32_MAX / 2) {
+        rb_raise(rb_eArgError, "parse3.y: list too large");
     }
-    list->values[list->size++] = item;
+    pm_scratch_node_list_append(p->prism->arena, &list->nodes, item);
+    list->finalized = (pm_node_list_t){0};
     return list;
 }
 
 static struct p3_sequence *
-p3_sequence_unshift(struct parser_params *p, struct p3_sequence *list, p3_value_t item)
+p3_sequence_unshift(struct parser_params *p, struct p3_sequence *list, pm_node_t *item)
 {
     pm_location_t trailing_comma = list->trailing_comma;
-    p3_sequence_push(p, list, P3_NONE);
-    memmove(list->values + 1, list->values, (list->size - 1) * sizeof(item));
-    list->values[0] = item;
+    p3_sequence_push(p, list, NULL);
+    memmove(list->nodes.nodes + 1, list->nodes.nodes, (list->nodes.size - 1) * sizeof(item));
+    list->nodes.nodes[0] = item;
     list->trailing_comma = trailing_comma;
     return list;
 }
@@ -13111,7 +13096,7 @@ static struct p3_sequence *
 p3_sequence_dup(struct parser_params *p, const struct p3_sequence *list)
 {
     struct p3_sequence *copy = new_list(p, NULL);
-    copy->nodes_only = list->nodes_only;
+    copy->compact = list->compact;
     p3_sequence_concat(p, copy, list);
     copy->opening = list->opening;
     copy->closing = list->closing;
@@ -13231,8 +13216,8 @@ p3_vloc(p3_value_t value)
     if (value.kind == P3_NODE) return value.node->location;
     if (value.kind == P3_TEXT) return value.token->location;
     if (value.kind == P3_SEQUENCE && p3_sequence_size(value.sequence)) {
-        pm_location_t first = p3_vloc(p3_sequence_at(value.sequence, 0));
-        pm_location_t last = p3_vloc(p3_sequence_at(value.sequence, -1));
+        pm_location_t first = node_location(p3_sequence_at(value.sequence, 0));
+        pm_location_t last = node_location(p3_sequence_at(value.sequence, -1));
         uint32_t start = MIN(first.start, last.start);
         return (pm_location_t){start, MAX(first.start + first.length, last.start + last.length) - start};
     }
@@ -13283,7 +13268,7 @@ p3_list(struct parse3_data *q, struct p3_sequence *sequence)
 {
     pm_node_list_t list = {0};
     if (!sequence) return list;
-    if (sequence->nodes_only) {
+    if (!sequence->compact) {
         if (sequence->finalized.size != sequence->nodes.size) {
             sequence->finalized.size = sequence->nodes.size;
             sequence->finalized.nodes = pm_arena_memdup(q->arena, sequence->nodes.nodes,
@@ -13292,17 +13277,9 @@ p3_list(struct parse3_data *q, struct p3_sequence *sequence)
         return sequence->finalized;
     }
 
-    for (uint32_t i = 0; i < sequence->size; i++) {
-        p3_value_t item = sequence->values[i];
-        if (p3_sequence_p(item)) {
-            pm_node_list_t nested = p3_list(q, item.sequence);
-            for (uint32_t j = 0; j < nested.size; j++) {
-                pm_node_list_append(q->arena, &list, nested.nodes[j]);
-            }
-        }
-        else if (p3_node(item)) {
-            pm_node_list_append(q->arena, &list, item.node);
-        }
+    for (uint32_t i = 0; i < sequence->nodes.size; i++) {
+        pm_node_t *node = sequence->nodes.nodes[i];
+        if (node) pm_node_list_append(q->arena, &list, node);
     }
     return list;
 }
@@ -13519,7 +13496,8 @@ p3_target_elements(struct parse3_data *q, p3_value_t value, pm_node_list_t *list
 {
     if (p3_sequence_p(value)) {
         for (long i = 0; i < p3_sequence_size(value.sequence); i++) {
-            p3_target_elements(q, p3_sequence_at(value.sequence, i), list);
+            pm_node_t *node = p3_sequence_at(value.sequence, i);
+            if (node) pm_node_list_append(q->arena, list, node);
         }
     }
     else {
@@ -15381,9 +15359,7 @@ p3_new_program(struct parser_params *p, pm_node_t *statements_value, const YYLTY
 static struct p3_sequence *
 new_list(struct parser_params *p, const YYLTYPE *location)
 {
-    struct p3_sequence *list = PM_ARENA_ZALLOC(p->prism->arena, struct p3_sequence);
-    list->nodes_only = true;
-    return list;
+    return PM_ARENA_ZALLOC(p->prism->arena, struct p3_sequence);
 }
 
 static struct p3_sequence *
@@ -15405,7 +15381,7 @@ new_block_pass(struct parser_params *p, pm_node_t *expression, const YYLTYPE *op
 static struct p3_sequence *
 args_add_block(struct parser_params *p, struct p3_sequence *arguments, pm_node_t *block, const YYLTYPE *location)
 {
-    if (block) p3_sequence_push(p, arguments, p3_from_node(block));
+    if (block) p3_sequence_push(p, arguments, block);
     return arguments;
 }
 
@@ -16640,7 +16616,7 @@ new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *cond
     bool pattern = false;
     /* Right-recursive cases append from the final clause back to the first. */
     for (long i = p3_sequence_size(conditions_value); i > 0; i--) {
-        pm_node_t *child = p3_to_node(p3_sequence_at(conditions_value, i - 1));
+        pm_node_t *child = p3_sequence_at(conditions_value, i - 1);
         if (child->type == PM_ELSE_NODE) {
             otherwise = (pm_else_node_t *)child;
         }
@@ -16733,8 +16709,8 @@ new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *ele
     n->constant = constant;
     n->rest = rest_value;
     for (long i = 0; i < p3_sequence_size(elements); i += 2) {
-        pm_node_t *key = p3_to_node(p3_sequence_at(elements, i));
-        pm_node_t *value = p3_to_node(p3_sequence_at(elements, i + 1));
+        pm_node_t *key = p3_sequence_at(elements, i);
+        pm_node_t *value = p3_sequence_at(elements, i + 1);
         pm_assoc_node_t *assoc = NEW_PM_NODE(assoc, ASSOC, p3_join(key->location, node_location(value)));
         assoc->key = key;
         assoc->value = value;
