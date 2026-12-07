@@ -12981,14 +12981,6 @@ p3_text_dup(struct parse3_data *q, p3_value_t value)
 }
 
 static void
-p3_text_resize(p3_value_t value, size_t length)
-{
-    RUBY_ASSERT(length <= value.token->length);
-    value.token->length = length;
-    ((char *)value.token->bytes)[length] = 0;
-}
-
-static void
 p3_text_cat(struct parse3_data *q, p3_value_t value, const char *suffix)
 {
     size_t added = strlen(suffix), length = value.token->length;
@@ -13003,17 +12995,6 @@ static ID
 p3_text_intern(p3_value_t value)
 {
     return rb_intern3(value.token->bytes, value.token->length, (rb_encoding *)value.token->encoding);
-}
-
-static p3_value_t
-p3_text_without_underscores(struct parse3_data *q, const char *source, size_t size)
-{
-    p3_value_t result = p3_text_new(q, source, size);
-    char *bytes = (char *)result.token->bytes;
-    size_t length = 0;
-    for (size_t i = 0; i < result.token->length; i++) if (bytes[i] != '_') bytes[length++] = bytes[i];
-    p3_text_resize(result, length);
-    return result;
 }
 
 static rb_code_position_t
@@ -13938,8 +13919,13 @@ new_number_literal(struct parser_params *p, enum yytokentype type, int base, int
       }
       case float_literal: {
         pm_float_node_t *n = NEW_PM_NODE(float, FLOAT, loc);
-        p3_value_t cleaned = p3_text_without_underscores(q, source, length);
-        n->value = ruby_strtod(p3_text_ptr(cleaned), NULL);
+        char *digits = pm_arena_alloc(q->arena, length + 1, 1);
+        size_t count = 0;
+        for (size_t i = 0; i < length; i++) {
+            if (source[i] != '_') digits[count++] = source[i];
+        }
+        digits[count] = '\0';
+        n->value = ruby_strtod(digits, NULL);
         numeric = &n->base;
         break;
       }
