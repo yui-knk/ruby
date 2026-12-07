@@ -223,7 +223,7 @@ static pm_call_node_t *p3_call(struct parse3_data *q, pm_node_t *receiver, ID na
 static pm_node_t *p3_expression(struct parse3_data *q, p3_value_t value);
 static pm_node_list_t p3_parameters_list(struct parse3_data *q, p3_value_t value);
 static void p3_string_bounds(struct parse3_data *q, pm_node_t *node, pm_location_t *opening, pm_location_t *closing);
-static void cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool flip_flop);
+static void cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool top);
 static pm_node_t *p3_shareable(struct parser_params *p, pm_node_t *node, enum rb_parser_shareability shareability);
 static const pm_regexp_match_t *p3_regexp(struct parser_params *p, pm_node_t *node, bool captures);
 static pm_node_t *p3_match_write(struct parser_params *p, pm_call_node_t *call, const pm_regexp_match_t *match);
@@ -14072,7 +14072,7 @@ p3_resolve(const pm_node_t *raw, void *data)
 /* The grammar reduces ranges and regexps before it knows whether they are
  * predicates. These Prism node pairs deliberately have identical layouts. */
 static void
-cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool flip_flop)
+cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool top)
 {
     STATIC_ASSERT(parse3_flip_flop_layout, sizeof(pm_range_node_t) == sizeof(pm_flip_flop_node_t));
     STATIC_ASSERT(parse3_match_layout,
@@ -14084,7 +14084,7 @@ cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool flip_f
 
     switch (node->type) {
       case PM_PARENTHESES_NODE:
-        cond0(p, ((pm_parentheses_node_t *)node)->body, type, flip_flop);
+        cond0(p, ((pm_parentheses_node_t *)node)->body, type, top);
         break;
 
       case PM_INTERPOLATED_STRING_NODE:
@@ -14106,7 +14106,7 @@ cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool flip_f
       case PM_STATEMENTS_NODE: {
         pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
         if (body->size)
-            cond0(p, body->nodes[body->size - 1], type, flip_flop && body->size == 1);
+            cond0(p, body->nodes[body->size - 1], type, top && body->size == 1);
         break;
       }
 
@@ -14120,12 +14120,12 @@ cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool flip_f
         break;
 
       case PM_RANGE_NODE:
-        if (flip_flop) {
+        if (top) {
             pm_range_node_t *range = (pm_range_node_t *)node;
             value_expr(p, range->left);
-            cond0(p, range->left, COND_IN_FF, false);
+            cond0(p, range->left, COND_IN_FF, true);
             value_expr(p, range->right);
-            cond0(p, range->right, COND_IN_FF, false);
+            cond0(p, range->right, COND_IN_FF, true);
             node->type = PM_FLIP_FLOP_NODE;
         }
         break;
