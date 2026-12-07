@@ -193,7 +193,7 @@ struct parse3_data {
     struct pattern_table *pattern_key_tables;
     struct p3_delimiter *delimiters;
     uint32_t string_segment_start;
-    bool string_lexing, string_squiggly, recover_error;
+    bool string_lexing, string_squiggly;
     bool debug;
     struct parser_params *ruby_parser;
     struct lex_pointer_string input;
@@ -6587,9 +6587,6 @@ tokadd_codepoint(struct parser_params *p, rb_encoding **encp,
         if (!begin) begin = p->lex.pcur;
         if (wide ? (numlen == 0 || numlen > 6) : (numlen < 4))  {
             flush_string_content(p, rb_utf8_encoding(), p->lex.pcur - begin);
-#ifndef RIPPER
-            p->prism->recover_error = true;
-#endif
             yyerror0("invalid Unicode escape");
             dispatch_scan_event(p, tSTRING_CONTENT);
             return wide && numlen > 0;
@@ -7410,7 +7407,6 @@ parse_string(struct parser_params *p, rb_strterm_literal_t *quote)
         if (p->eofp) {
 #ifndef RIPPER
 # define unterminated_literal(mesg) yyerror0(mesg)
-            if (func & STR_FUNC_REGEXP) p->prism->recover_error = true;
 #else
 # define unterminated_literal(mesg) compile_error(p, mesg)
 #endif
@@ -7870,10 +7866,8 @@ here_document(struct parser_params *p, rb_strterm_heredoc_t *here)
         }
         lex_goto_eol(p);
         heredoc_restore(p, &p->lex.strterm->u.heredoc);
-        p->prism->recover_error = true;
         compile_error(p, "can't find string \"%.*s\" anywhere before EOF",
                       (int)len, eos);
-        p->prism->recover_error = false;
         token_flush(p);
         SET_LEX_STATE(EXPR_END);
         return tSTRING_END;
@@ -14175,6 +14169,9 @@ p3_regexp(struct parser_params *p, pm_node_t *node, bool captures)
     const char *name = rb_enc_name(p->enc);
     q->parser->encoding = pm_encoding_find((const uint8_t *)name, (const uint8_t *)name + strlen(name));
     pm_token_type_t previous = q->parser->current.type;
+#ifndef RIPPER
+    const pm_list_node_t *last_error = q->parser->error_list.tail;
+#endif
     q->parser->current.type = captures ? PM_TOKEN_EQUAL_TILDE : PM_TOKEN_EOF;
     q->parser->regexp_match = NULL;
 #ifdef RIPPER
@@ -14211,8 +14208,14 @@ p3_regexp(struct parser_params *p, pm_node_t *node, bool captures)
         regexp->base.flags |= pm_regexp_parse(q->parser, regexp, &offsets);
     }
     q->parser->current.type = previous;
-    if (q->parser->error_list.head)
-        parse3_compile_error(p, "%s", pm_diagnostic_message((pm_diagnostic_t *)q->parser->error_list.head));
+    const pm_list_node_t *error = q->parser->error_list.head;
+#ifndef RIPPER
+    if (last_error) error = last_error->next;
+    /* Literal construction has already reported an invalid regexp. */
+    if (captures && error) return NULL;
+#endif
+    if (error)
+        parse3_compile_error(p, "%s", pm_diagnostic_message((const pm_diagnostic_t *)error));
     return q->parser->regexp_match;
 }
 
@@ -16144,7 +16147,6 @@ parse3_compile_error_at(struct parser_params *p, const rb_code_location_t *loc, 
     if (NIL_P(p->prism->errors)) p->prism->errors = error;
     else rb_str_append(p->prism->errors, error);
     p->error_p = true;
-    if (!p->prism->recover_error) rb_exc_raise(parse3_syntax_error(p->prism));
 }
 #endif
 
