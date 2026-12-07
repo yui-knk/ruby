@@ -14497,8 +14497,25 @@ p3_regexp(struct parser_params *p, pm_node_t *node, bool captures)
     if (last_error) error = last_error->next;
     /* Literal construction has already reported an invalid regexp. */
     if (captures && error) return NULL;
-    if (error)
-        parse3_compile_error(p, "%s", pm_diagnostic_message((const pm_diagnostic_t *)error));
+    if (error) {
+        const pm_diagnostic_t *diagnostic = (const pm_diagnostic_t *)error;
+        const char *message = pm_diagnostic_message(diagnostic);
+#ifdef RIPPER
+        if (node->type == PM_REGULAR_EXPRESSION_NODE && diagnostic->diag_id == PM_ERR_REGEXP_PARSE_ERROR) {
+            const struct p3_regexp_literal *regexp = (const struct p3_regexp_literal *)node;
+            rb_parser_string_t string = regexp_string(p, &regexp->node.unescaped, regexp->options);
+            rb_encoding *encoding = rb_parser_str_get_encoding(&string);
+            rb_encoding *output_encoding = rb_default_internal_encoding();
+            if (!output_encoding) output_encoding = rb_default_external_encoding();
+            if (encoding == output_encoding) {
+                /* Onig preserves the pattern's encoding when its message can quote it directly. */
+                parse3_compile_error(p, "%"PRIsVALUE, rb_enc_str_new_cstr(message, encoding));
+                return q->parser->regexp_match;
+            }
+        }
+#endif
+        parse3_compile_error(p, "%s", message);
+    }
     return q->parser->regexp_match;
 }
 
