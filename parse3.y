@@ -357,6 +357,49 @@ static void parse3_compile_error_at(struct parser_params *p, const rb_code_locat
 static void parse3_error_at(struct parser_params *p, pm_location_t location, const char *message);
 static pm_node_t *p3_as_node(struct parser_params *p, p3_value_t value);
 
+#define NEW_CASE(h, b, loc, ck_loc, ek_loc) new_case(p, h, b, loc, ck_loc, ek_loc)
+#define NEW_CASE2(b, loc, ck_loc, ek_loc) new_case(p, NULL, b, loc, ck_loc, ek_loc)
+#define NEW_CASE3(h, b, loc, ck_loc, ek_loc) new_case(p, h, b, loc, ck_loc, ek_loc)
+#define NEW_WHILE(kind, c, b, loc, k_loc, d_loc, e_loc) new_while(p, kind, c, b, loc, k_loc, d_loc, e_loc)
+#define NEW_UNTIL(kind, c, b, loc, k_loc, d_loc, e_loc) new_while(p, kind, c, b, loc, k_loc, d_loc, e_loc)
+#define NEW_ITER(kind, a, b, loc) new_iter(p, kind, a, b, loc)
+#define NEW_FOR(index, i, b, loc, f_loc, index_loc, i_loc, d_loc, e_loc) new_for(p, index, i, b, loc, f_loc, index_loc, i_loc, d_loc, e_loc)
+#define NEW_RETRY(loc) new_retry(p, loc)
+#define NEW_BEGIN(b, loc, k_loc, e_loc) new_begin(p, b, loc, k_loc, NULL, e_loc)
+#define NEW_RESBODY(a, v, ex, n, loc, k_loc, o_loc, t_loc) new_resbody(p, a, v, ex, n, loc, k_loc, o_loc, t_loc)
+#define NEW_ENSURE(b, loc, k_loc) new_ensure(p, b, loc, k_loc)
+#define NEW_FCALL(m, loc) new_fcall(p, m, loc)
+#define NEW_VCALL(m, loc) new_vcall(p, m, loc)
+#define NEW_SUPER(a, loc, k_loc) new_super(p, a, loc, k_loc)
+#define NEW_ZSUPER(loc) new_zsuper(p, loc)
+#define NEW_RETURN(s, loc, k_loc) new_return(p, s, loc, k_loc)
+#define NEW_YIELD(a, loc, k_loc) new_yield(p, a, loc, k_loc)
+#define NEW_CONST(i, loc, n_loc) new_const_ref(p, P3_CONST_REF, NULL, i, loc, NULL, n_loc)
+#define NEW_OPT_ARG(name, value, op_loc, loc, n_loc) new_opt_arg(p, name, value, op_loc, loc, n_loc)
+#define NEW_KW_ARG(name, value, loc, n_loc) new_kw_arg(p, name, value, loc, n_loc)
+#define NEW_SPLAT(a, loc, op_loc) new_splat(p, a, loc, op_loc)
+#define NEW_BLOCK_PASS(b, loc, o_loc) new_block_pass(p, b, o_loc, loc)
+#define NEW_DEFN(head, args, b, endless, loc, e_loc) new_defn(p, head, args, b, endless, loc, e_loc)
+#define NEW_DEFS(head, args, b, endless, loc, e_loc) new_defn(p, head, args, b, endless, loc, e_loc)
+#define NEW_ALIAS(n, o, loc, k_loc) new_alias(p, n, o, loc, k_loc)
+#define NEW_VALIAS(n, o, loc, k_loc, n_loc) new_valias(p, n, o, loc, k_loc, n_loc)
+#define NEW_UNDEF(i, loc, k_loc) new_undef(p, i, loc, k_loc)
+#define NEW_CLASS(n, b, s, loc, ck_loc, io_loc, ek_loc) new_class(p, n, s, b, loc, ck_loc, io_loc, ek_loc)
+#define NEW_MODULE(n, b, loc, mk_loc, ek_loc) new_module(p, n, b, loc, mk_loc, ek_loc)
+#define NEW_SCLASS(r, b, loc, ck_loc, op_loc, ek_loc) new_sclass(p, r, b, loc, ck_loc, op_loc, ek_loc)
+#define NEW_COLON2(kind, c, i, loc, d_loc, n_loc) new_const_ref(p, kind, c, i, loc, d_loc, n_loc)
+#define NEW_COLON3(kind, i, loc, d_loc, n_loc) new_const_ref(p, kind, NULL, i, loc, d_loc, n_loc)
+#define NEW_DOT2(b, e, loc, op_loc) new_range(p, P3_DOT2, b, e, loc, op_loc)
+#define NEW_DOT3(b, e, loc, op_loc) new_range(p, P3_DOT3, b, e, loc, op_loc)
+#define NEW_POSTEXE(b, loc, k_loc, o_loc, c_loc) new_postexe(p, b, loc, k_loc, o_loc, c_loc)
+#define NEW_SYM(name, loc, o_loc, n_loc) new_symbol(p, name, loc, o_loc, n_loc)
+#define NEW_ARYPTN(c, pre, r, post, loc, o_loc, c_loc) new_aryptn(p, c, pre, r, post, loc, o_loc, c_loc)
+#define NEW_HSHPTN(c, kw, kwrest, loc, o_loc, c_loc) new_hshptn(p, c, kw, kwrest, loc, o_loc, c_loc)
+#define NEW_FNDPTN(c, pre, a, post, loc, o_loc, c_loc) new_fndptn(p, c, pre, a, post, loc, o_loc, c_loc)
+#define NEW_ERROR(loc) new_error(p, loc)
+#define NEW_BREAK(s, loc, k_loc) new_break(p, s, loc, k_loc)
+#define NEW_NEXT(s, loc, k_loc) new_next(p, s, loc, k_loc)
+#define NEW_REDO(loc) new_redo(p, loc)
 
 static inline int
 parse_isascii(int c)
@@ -2273,7 +2316,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                         restore_defun(p, $head);
                         local_pop(p);
                         $$ = new_bodystmt(p, $bodystmt, NULL, NULL, NULL, &@$, NULL);
-                        $$ = new_defn(p, $head, $args, $$, true, &@$, &@3);
+                        $$ = NEW_DEFN($head, $args, $$, true, &@$, &@3);
                     /*% ripper: bodystmt!($:bodystmt, Qnil, Qnil, Qnil) %*/
                     /*% ripper: def!($:head, $:args, $:$) %*/
                     }
@@ -2283,7 +2326,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                         restore_defun(p, $head);
                         local_pop(p);
                         $$ = new_bodystmt(p, $bodystmt, NULL, NULL, NULL, &@$, NULL);
-                        $$ = new_defn(p, $head, $args, $$, true, &@$, &@3);
+                        $$ = NEW_DEFS($head, $args, $$, true, &@$, &@3);
                     /*% ripper: bodystmt!($:bodystmt, Qnil, Qnil, Qnil) %*/
                     /*% ripper: defs!(*$:head[0..2], $:args, $:$) %*/
                     }
@@ -2302,7 +2345,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                 : f_arg_asgn f_eq value
                     {
                         p->ctxt.in_argdef = 1;
-                        $$ = new_opt_arg(p, $1, $3, &@2, &@$, &@1);
+                        $$ = NEW_OPT_ARG($1, $3, &@2, &@$, &@1);
                     /*% ripper: [$:$, $:3] %*/
                     }
                 ;
@@ -2324,13 +2367,13 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                 : f_label value
                     {
                         p->ctxt.in_argdef = 1;
-                        $$ = new_kw_arg(p, $1, $value, &@$, &@1);
+                        $$ = NEW_KW_ARG($1, $value, &@$, &@1);
                     /*% ripper: [$:$, $:value] %*/
                     }
                 | f_label
                     {
                         p->ctxt.in_argdef = 1;
-                        $$ = new_kw_arg(p, $1, NULL, &@$, &@1);
+                        $$ = NEW_KW_ARG($1, NULL, &@$, &@1);
                     /*% ripper: [$:$, 0] %*/
                     }
                 ;
@@ -2389,12 +2432,12 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                     }
                 | primary_value tCOLON2 tCONSTANT tOP_ASGN lex_ctxt rhs
                     {
-                        $$ = new_op_assign(p, new_const_ref(p, P3_CONST_PATH_FIELD, $primary_value, $tCONSTANT, &@$, &@2, &@tCONSTANT), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
+                        $$ = new_op_assign(p, NEW_COLON2(P3_CONST_PATH_FIELD, $primary_value, $tCONSTANT, &@$, &@2, &@tCONSTANT), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(const_path_field!($:primary_value, $:tCONSTANT), $:tOP_ASGN, $:rhs) %*/
                     }
                 | tCOLON3 tCONSTANT tOP_ASGN lex_ctxt rhs
                     {
-                        $$ = new_op_assign(p, new_const_ref(p, P3_TOP_CONST_FIELD, NULL, $tCONSTANT, &@$, &@1, &@tCONSTANT), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
+                        $$ = new_op_assign(p, NEW_COLON3(P3_TOP_CONST_FIELD, $tCONSTANT, &@$, &@1, &@tCONSTANT), $tOP_ASGN, $rhs, $lex_ctxt.shareable_constant_value, &@$, &@tOP_ASGN);
                     /*% ripper: opassign!(top_const_field!($:tCONSTANT), $:tOP_ASGN, $:rhs) %*/
                     }
                 | backref tOP_ASGN lex_ctxt rhs
@@ -2423,38 +2466,38 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                     {
                         value_expr(p, $1);
                         value_expr(p, $3);
-                        $$ = new_range(p, P3_DOT2, $1, $3, &@$, &@2);
+                        $$ = NEW_DOT2($1, $3, &@$, &@2);
                     /*% ripper: dot2!($:1, $:3) %*/
                     }
                 | range tDOT3 range
                     {
                         value_expr(p, $1);
                         value_expr(p, $3);
-                        $$ = new_range(p, P3_DOT3, $1, $3, &@$, &@2);
+                        $$ = NEW_DOT3($1, $3, &@$, &@2);
                     /*% ripper: dot3!($:1, $:3) %*/
                     }
                 | range tDOT2
                     {
                         value_expr(p, $1);
-                        $$ = new_range(p, P3_DOT2, $1, NULL, &@$, &@2);
+                        $$ = NEW_DOT2($1, NULL, &@$, &@2);
                     /*% ripper: dot2!($:1, Qnil) %*/
                     }
                 | range tDOT3
                     {
                         value_expr(p, $1);
-                        $$ = new_range(p, P3_DOT3, $1, NULL, &@$, &@2);
+                        $$ = NEW_DOT3($1, NULL, &@$, &@2);
                     /*% ripper: dot3!($:1, Qnil) %*/
                     }
                 | tBDOT2 range
                     {
                         value_expr(p, $2);
-                        $$ = new_range(p, P3_DOT2, NULL, $2, &@$, &@1);
+                        $$ = NEW_DOT2(NULL, $2, &@$, &@1);
                     /*% ripper: dot2!(Qnil, $:2) %*/
                     }
                 | tBDOT3 range
                     {
                         value_expr(p, $2);
-                        $$ = new_range(p, P3_DOT3, NULL, $2, &@$, &@1);
+                        $$ = NEW_DOT3(NULL, $2, &@$, &@1);
                     /*% ripper: dot3!(Qnil, $:2) %*/
                     }
                 ;
@@ -2608,17 +2651,17 @@ k_END		: keyword_END lex_ctxt
 
 stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fitem[old]
                     {
-                        $$ = new_alias(p, $new, $old, &@$, &@kw);
+                        $$ = NEW_ALIAS($new, $old, &@$, &@kw);
                     /*% ripper: alias!($:new, $:old) %*/
                     }
                 | keyword_alias[kw] tGVAR[new] tGVAR[old]
                     {
-                        $$ = new_valias(p, $new, gettable(p, $old, &@old), &@$, &@kw, &@new);
+                        $$ = NEW_VALIAS($new, gettable(p, $old, &@old), &@$, &@kw, &@new);
                     /*% ripper: var_alias!($:new, $:old) %*/
                     }
                 | keyword_alias[kw] tGVAR[new] tBACK_REF[old]
                     {
-                        $$ = new_valias(p, $new, $old, &@$, &@kw, &@new);
+                        $$ = NEW_VALIAS($new, $old, &@$, &@kw, &@new);
                     /*% ripper: var_alias!($:new, $:old) %*/
                     }
                 | keyword_alias tGVAR tNTH_REF[nth]
@@ -2632,7 +2675,7 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                     }
                 | keyword_undef[kw] undef_list[list]
                     {
-                        $$ = new_undef(p, $list, &@$, &@kw);
+                        $$ = NEW_UNDEF($list, &@$, &@kw);
                     /*% ripper: undef!($:list) %*/
                     }
                 | stmt[body] modifier_if[mod] expr_value[cond]
@@ -2648,13 +2691,13 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                 | stmt[body] modifier_while[mod] expr_value[cond_expr]
                     {
                         clear_block_exit(p, false);
-                        $$ = new_while(p, P3_WHILE_MOD, cond(p, $cond_expr), $body, &@$, &@mod, NULL, NULL);
+                        $$ = NEW_WHILE(P3_WHILE_MOD, cond(p, $cond_expr), $body, &@$, &@mod, NULL, NULL);
                     /*% ripper: while_mod!($:cond_expr, $:body) %*/
                     }
                 | stmt[body] modifier_until[mod] expr_value[cond_expr]
                     {
                         clear_block_exit(p, 0);
-                        $$ = new_while(p, P3_UNTIL_MOD, cond(p, $cond_expr), $body, &@$, &@mod, NULL, NULL);
+                        $$ = NEW_UNTIL(P3_UNTIL_MOD, cond(p, $cond_expr), $body, &@$, &@mod, NULL, NULL);
                     /*% ripper: until_mod!($:cond_expr, $:body) %*/
                     }
                 | stmt[body] modifier_rescue[mod] after_rescue[ctxt] stmt[resbody]
@@ -2668,7 +2711,7 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                         clear_block_exit(p, true);
                         restore_block_exit(p, $block_open);
                         p->ctxt.in_rescue = $k_end.in_rescue;
-                        $$ = new_postexe(p, $body, &@$, &@k_end, &@lbrace, &@rbrace);
+                        $$ = NEW_POSTEXE($body, &@$, &@k_end, &@lbrace, &@rbrace);
                     /*% ripper: END!($:body) %*/
                     }
                 | command_asgn
@@ -2693,7 +2736,7 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                 | expr
                 | error
                     {
-                        $$ = new_error(p, &@$);
+                        $$ = NEW_ERROR(&@$);
                     }
                 ;
 
@@ -2815,7 +2858,7 @@ defs_head	: k_def singleton dot_or_colon
 expr_value	: value_expr(expr)
                 | error
                     {
-                        $$ = new_error(p, &@$);
+                        $$ = NEW_ERROR(&@$);
                     }
                 ;
 
@@ -2852,7 +2895,7 @@ cmd_brace_block	: tLBRACE_ARG brace_body '}'
 
 fcall		: operation
                     {
-                        $$ = new_fcall(p, $1, &@$);
+                        $$ = NEW_FCALL($1, &@$);
                     /*% ripper: $:1 %*/
                     }
                 ;
@@ -2897,30 +2940,30 @@ command		: fcall command_args       %prec tLOWEST
                     }
                 | keyword_super command_args
                     {
-                        $$ = new_super(p, $2, &@$, &@1);
+                        $$ = NEW_SUPER($2, &@$, &@1);
                     /*% ripper: super!($:2) %*/
                     }
                 | k_yield command_args
                     {
-                        $$ = new_yield(p, $2, &@$, &@1);
+                        $$ = NEW_YIELD($2, &@$, &@1);
                     /*% ripper: yield!($:2) %*/
                     }
                 | k_return_arg call_args
                     {
                         CMDARG_POP();
-                        $$ = new_return(p, ret_args(p, $2), &@$, &@1);
+                        $$ = NEW_RETURN(ret_args(p, $2), &@$, &@1);
                     /*% ripper: return!($:2) %*/
                     }
                 | k_break_arg call_args
                     {
                         CMDARG_POP();
-                        $$ = add_block_exit(p, new_break(p, ret_args(p, $2), &@$, &@1), &@$);
+                        $$ = add_block_exit(p, NEW_BREAK(ret_args(p, $2), &@$, &@1), &@$);
                     /*% ripper: break!($:2) %*/
                     }
                 | k_next_arg call_args
                     {
                         CMDARG_POP();
-                        $$ = add_block_exit(p, new_next(p, ret_args(p, $2), &@$, &@1), &@$);
+                        $$ = add_block_exit(p, NEW_NEXT(ret_args(p, $2), &@$, &@1), &@$);
                     /*% ripper: next!($:2) %*/
                     }
                 ;
@@ -3042,19 +3085,19 @@ mlhs_node	: user_or_keyword_variable
                     }
                 | primary_value tCOLON2 tIDENTIFIER
                     {
-                        $$ = new_const_ref(p, P3_CONST_PATH_FIELD, $1, $3, &@$, &@2, &@3);
+                        $$ = NEW_COLON2(P3_CONST_PATH_FIELD, $1, $3, &@$, &@2, &@3);
                     /*% ripper: const_path_field!($:1, $:3) %*/
                         $$ = const_decl(p, $$, &@$);
                     }
                 | primary_value tCOLON2 tCONSTANT
                     {
-                        $$ = new_const_ref(p, P3_CONST_PATH_FIELD, $1, $3, &@$, &@2, &@3);
+                        $$ = NEW_COLON2(P3_CONST_PATH_FIELD, $1, $3, &@$, &@2, &@3);
                     /*% ripper: const_path_field!($:1, $:3) %*/
                         $$ = const_decl(p, $$, &@$);
                     }
                 | tCOLON3 tCONSTANT
                     {
-                        $$ = new_const_ref(p, P3_TOP_CONST_FIELD, NULL, $2, &@$, &@1, &@2);
+                        $$ = NEW_COLON3(P3_TOP_CONST_FIELD, $2, &@$, &@1, &@2);
                     /*% ripper: top_const_field!($:2) %*/
                         $$ = const_decl(p, $$, &@$);
                     }
@@ -3088,13 +3131,13 @@ lhs		: user_or_keyword_variable
                     }
                 | primary_value tCOLON2 tCONSTANT
                     {
-                        $$ = new_const_ref(p, P3_CONST_PATH_FIELD, $1, $3, &@$, &@2, &@3);
+                        $$ = NEW_COLON2(P3_CONST_PATH_FIELD, $1, $3, &@$, &@2, &@3);
                     /*% ripper: const_path_field!($:1, $:3) %*/
                         $$ = const_decl(p, $$, &@$);
                     }
                 | tCOLON3 tCONSTANT
                     {
-                        $$ = new_const_ref(p, P3_TOP_CONST_FIELD, NULL, $2, &@$, &@1, &@2);
+                        $$ = NEW_COLON3(P3_TOP_CONST_FIELD, $2, &@$, &@1, &@2);
                     /*% ripper: top_const_field!($:2) %*/
                         $$ = const_decl(p, $$, &@$);
                     }
@@ -3119,17 +3162,17 @@ cname		: tIDENTIFIER
 
 cpath		: tCOLON3 cname
                     {
-                        $$ = new_const_ref(p, P3_TOP_CONST_REF, NULL, $2, &@$, &@1, &@2);
+                        $$ = NEW_COLON3(P3_TOP_CONST_REF, $2, &@$, &@1, &@2);
                     /*% ripper: top_const_ref!($:2) %*/
                     }
                 | cname
                     {
-                        $$ = new_const_ref(p, P3_CONST_REF, NULL, $1, &@$, NULL, &@1);
+                        $$ = NEW_CONST($1, &@$, &@1);
                     /*% ripper: const_ref!($:1) %*/
                     }
                 | primary_value tCOLON2 cname
                     {
-                        $$ = new_const_ref(p, P3_CONST_PATH_REF, $1, $3, &@$, &@2, &@3);
+                        $$ = NEW_COLON2(P3_CONST_PATH_REF, $1, $3, &@$, &@2, &@3);
                     /*% ripper: const_path_ref!($:1, $:3) %*/
                     }
                 ;
@@ -3145,7 +3188,7 @@ fname		: operation
 
 fitem		: fname
                     {
-                        $$ = new_symbol(p, $1, &@$, NULL, &@1);
+                        $$ = NEW_SYM($1, &@$, NULL, &@1);
                     /*% ripper: symbol_literal!($:1) %*/
                     }
                 | symbol
@@ -3554,13 +3597,13 @@ command_args	:   {
 
 block_arg	: tAMPER arg_value
                     {
-                        $$ = new_block_pass(p, $2, &@1, &@$);
+                        $$ = NEW_BLOCK_PASS($2, &@$, &@1);
                     /*% ripper: $:2 %*/
                     }
                 | tAMPER
                     {
                         forwarding_arg_check(p, idFWD_BLOCK, idFWD_ALL, "block");
-                        $$ = new_block_pass(p, NULL, &@1, &@$);
+                        $$ = NEW_BLOCK_PASS(NULL, &@$, &@1);
                     /*% ripper: Qnil %*/
                     }
                 ;
@@ -3603,13 +3646,13 @@ args		: arg_value
 /* value */
 arg_splat	: tSTAR arg_value
                     {
-                        $$ = new_splat(p, $arg_value, &@$, &@tSTAR);
+                        $$ = NEW_SPLAT($arg_value, &@$, &@tSTAR);
                     /*% ripper: $:arg_value %*/
                     }
                 | tSTAR /* none */
                     {
                         forwarding_arg_check(p, idFWD_REST, idFWD_ALL, "rest");
-                        $$ = new_splat(p, NULL, &@$, &@tSTAR);
+                        $$ = NEW_SPLAT(NULL, &@$, &@tSTAR);
                     /*% ripper: Qnil %*/
                     }
                 ;
@@ -3661,7 +3704,7 @@ primary		: inline_primary
             | backref
             | tFID[fid]
                 {
-                    $$ = &new_fcall(p, $fid, &@$)->base;
+                    $$ = &NEW_FCALL($fid, &@$)->base;
                 /*% ripper: method_add_arg!(fcall!($:fid), args_new!) %*/
                 }
             | k_begin[kw]
@@ -3672,7 +3715,7 @@ primary		: inline_primary
               k_end[k_end]
                 {
                     CMDARG_POP();
-                    $$ = new_begin(p, $body, &@$, &@kw, NULL, &@k_end);
+                    $$ = NEW_BEGIN($body, &@$, &@kw, &@k_end);
                 /*% ripper: begin!($:body) %*/
                 }
             | tLPAREN_ARG compstmt(stmts)[body] {SET_LEX_STATE(EXPR_ENDARG);} ')'
@@ -3687,12 +3730,12 @@ primary		: inline_primary
                 }
             | primary_value[recv] tCOLON2[op] tCONSTANT[name]
                 {
-                    $$ = new_const_ref(p, P3_CONST_PATH_REF, $recv, $name, &@$, &@2, &@name);
+                    $$ = NEW_COLON2(P3_CONST_PATH_REF, $recv, $name, &@$, &@2, &@name);
                 /*% ripper: const_path_ref!($:recv, $:name) %*/
                 }
             | tCOLON3[top] tCONSTANT[name]
                 {
-                    $$ = new_const_ref(p, P3_TOP_CONST_REF, NULL, $name, &@$, &@1, &@name);
+                    $$ = NEW_COLON3(P3_TOP_CONST_REF, $name, &@$, &@1, &@name);
                 /*% ripper: top_const_ref!($:name) %*/
                 }
             | tLBRACK aref_args[args] ']'
@@ -3707,22 +3750,22 @@ primary		: inline_primary
                 }
             | k_return[kw]
                 {
-                    $$ = new_return(p, NULL, &@$, &@kw);
+                    $$ = NEW_RETURN(NULL, &@$, &@kw);
                 /*% ripper: return0! %*/
                 }
             | k_yield[kw] '('[lpar] call_args[args] rparen[rpar]
                 {
-                    $$ = new_yield(p, arg_paren(p, p3_from_sequence($args), &@$, &@lpar, &@rpar), &@$, &@kw);
+                    $$ = NEW_YIELD(arg_paren(p, p3_from_sequence($args), &@$, &@lpar, &@rpar), &@$, &@kw);
                 /*% ripper: yield!(paren!($:args)) %*/
                 }
             | k_yield[kw] '('[lpar] rparen[rpar]
                 {
-                    $$ = new_yield(p, arg_paren(p, p3_from_sequence(new_list(p, &@$)), &@$, &@lpar, &@rpar), &@$, &@kw);
+                    $$ = NEW_YIELD(arg_paren(p, p3_from_sequence(new_list(p, &@$)), &@$, &@lpar, &@rpar), &@$, &@kw);
                 /*% ripper: yield!(paren!(args_new!)) %*/
                 }
             | k_yield[kw]
                 {
-                    $$ = new_yield(p, NULL, &@$, &@kw);
+                    $$ = NEW_YIELD(NULL, &@$, &@kw);
                 /*% ripper: yield0! %*/
                 }
             | keyword_defined[kw] '\n'? '(' begin_defined[ctxt] expr[arg] rparen
@@ -3778,7 +3821,7 @@ primary		: inline_primary
               k_end[k_end]
                 {
                     restore_block_exit(p, $kw);
-                    $$ = new_while(p, P3_WHILE, cond(p, $cond), $body, &@$, &@kw, &@cond, &@k_end);
+                    $$ = NEW_WHILE(P3_WHILE, cond(p, $cond), $body, &@$, &@kw, &@cond, &@k_end);
                 /*% ripper: while!($:cond, $:body) %*/
                 }
             | k_until[kw] expr_value_do[cond]
@@ -3786,7 +3829,7 @@ primary		: inline_primary
               k_end[k_end]
                 {
                     restore_block_exit(p, $kw);
-                    $$ = new_while(p, P3_UNTIL, cond(p, $cond), $body, &@$, &@kw, &@cond, &@k_end);
+                    $$ = NEW_UNTIL(P3_UNTIL, cond(p, $cond), $body, &@$, &@kw, &@cond, &@k_end);
                 /*% ripper: until!($:cond, $:body) %*/
                 }
             | k_case[k_case] expr_value[expr] terms?
@@ -3797,7 +3840,7 @@ primary		: inline_primary
               k_end[k_end]
                 {
                     pop_case_labels(p, $labels);
-                    $$ = new_case(p, $expr, $body, &@$, &@k_case, &@k_end);
+                    $$ = NEW_CASE($expr, $body, &@$, &@k_case, &@k_end);
                 /*% ripper: case!($:expr, $:body) %*/
                 }
             | k_case[k_case] terms?
@@ -3808,14 +3851,14 @@ primary		: inline_primary
               k_end[k_end]
                 {
                     pop_case_labels(p, $labels);
-                    $$ = new_case(p, NULL, $body, &@$, &@k_case, &@k_end);
+                    $$ = NEW_CASE2($body, &@$, &@k_case, &@k_end);
                 /*% ripper: case!(Qnil, $:body) %*/
                 }
             | k_case[k_case] expr_value[expr] terms?
               p_case_body[body]
               k_end[k_end]
                 {
-                    $$ = new_case(p, $expr, $body, &@$, &@k_case, &@k_end);
+                    $$ = NEW_CASE3($expr, $body, &@$, &@k_case, &@k_end);
                 /*% ripper: case!($:expr, $:body) %*/
                 }
             | k_for[k_for] for_var[for_var] keyword_in[keyword_in]
@@ -3825,7 +3868,7 @@ primary		: inline_primary
                 {
                     restore_block_exit(p, $k_for);
                     YYLTYPE do_keyword_loc = $do == keyword_do_cond ? @do : NULL_LOC;
-                    $$ = new_for(p, $for_var, $expr_value, $compstmt, &@$, &@k_for, &@for_var, &@keyword_in, &do_keyword_loc, &@k_end);
+                    $$ = NEW_FOR($for_var, $expr_value, $compstmt, &@$, &@k_for, &@for_var, &@keyword_in, &do_keyword_loc, &@k_end);
                 /*% ripper: for!($:for_var, $:expr_value, $:compstmt) %*/
                 }
             | k_class cpath superclass
@@ -3840,7 +3883,7 @@ primary		: inline_primary
                         inheritance_operator_loc = @superclass;
                         inheritance_operator_loc.length = 1;
                     }
-                    $$ = new_class(p, $cpath, $superclass, $bodystmt, &@$, &@k_class, &inheritance_operator_loc, &@k_end);
+                    $$ = NEW_CLASS($cpath, $bodystmt, $superclass, &@$, &@k_class, &inheritance_operator_loc, &@k_end);
                     local_pop(p);
                     p->ctxt.in_class = $k_class.in_class;
                     p->ctxt.cant_return = $k_class.cant_return;
@@ -3857,7 +3900,7 @@ primary		: inline_primary
               bodystmt
               k_end
                 {
-                    $$ = new_sclass(p, $expr_value, $bodystmt, &@$, &@k_class, &@tLSHFT, &@k_end);
+                    $$ = NEW_SCLASS($expr_value, $bodystmt, &@$, &@k_class, &@tLSHFT, &@k_end);
                     local_pop(p);
                     p->ctxt.in_def = $k_class.in_def;
                     p->ctxt.in_class = $k_class.in_class;
@@ -3873,7 +3916,7 @@ primary		: inline_primary
               bodystmt
               k_end
                 {
-                    $$ = new_module(p, $cpath, $bodystmt, &@$, &@k_module, &@k_end);
+                    $$ = NEW_MODULE($cpath, $bodystmt, &@$, &@k_module, &@k_end);
                     local_pop(p);
                     p->ctxt.in_class = $k_module.in_class;
                     p->ctxt.cant_return = $k_module.cant_return;
@@ -3891,7 +3934,7 @@ primary		: inline_primary
                 {
                     restore_defun(p, $head);
                     local_pop(p);
-                    $$ = new_defn(p, $head, $args, $bodystmt, false, &@$, &@k_end);
+                    $$ = NEW_DEFN($head, $args, $bodystmt, false, &@$, &@k_end);
                 /*% ripper: def!($:head, $:args, $:bodystmt) %*/
                 }
             | defs_head[head]
@@ -3904,22 +3947,22 @@ primary		: inline_primary
                 {
                     restore_defun(p, $head);
                     local_pop(p);
-                    $$ = new_defn(p, $head, $args, $bodystmt, false, &@$, &@k_end);
+                    $$ = NEW_DEFS($head, $args, $bodystmt, false, &@$, &@k_end);
                 /*% ripper: defs!(*$:head[0..2], $:args, $:bodystmt) %*/
                 }
             | keyword_break[kw]
                 {
-                    $$ = add_block_exit(p, new_break(p, new_list(p, &@$), &@$, &@kw), &@$);
+                    $$ = add_block_exit(p, NEW_BREAK(new_list(p, &@$), &@$, &@kw), &@$);
                 /*% ripper: break!(args_new!) %*/
                 }
             | keyword_next[kw]
                 {
-                    $$ = add_block_exit(p, new_next(p, new_list(p, &@$), &@$, &@kw), &@$);
+                    $$ = add_block_exit(p, NEW_NEXT(new_list(p, &@$), &@$, &@kw), &@$);
                 /*% ripper: next!(args_new!) %*/
                 }
             | keyword_redo[kw]
                 {
-                    $$ = add_block_exit(p, new_redo(p, &@$), &@$);
+                    $$ = add_block_exit(p, NEW_REDO(&@$), &@$);
                 /*% ripper: redo! %*/
                 }
             | keyword_retry[kw]
@@ -3932,7 +3975,7 @@ primary		: inline_primary
                           case after_ensure: exit_error(p, &@kw, "Invalid retry after ensure"); break;
                         }
                     }
-                    $$ = new_retry(p, &@$);
+                    $$ = NEW_RETRY(&@$);
                 /*% ripper: retry! %*/
                 }
             ;
@@ -4211,12 +4254,12 @@ f_margs		: mlhs_items(f_marg)
 f_rest_marg	: tSTAR f_norm_arg
                     {
                         arg_var(p, $2);
-                        $$ = new_splat(p, new_required_arg(p, $2, &@2), &@$, &@1);
+                        $$ = NEW_SPLAT(new_required_arg(p, $2, &@2), &@$, &@1);
                     /*% ripper: $:2 %*/
                     }
                 | tSTAR
                     {
-                        $$ = new_splat(p, NULL, &@$, &@1);
+                        $$ = NEW_SPLAT(NULL, &@$, &@1);
                     /*% ripper: Qnil %*/
                     }
                 ;
@@ -4459,12 +4502,12 @@ method_call	: fcall paren_args
                     }
                 | keyword_super paren_args
                     {
-                        $$ = new_super(p, $2, &@$, &@1);
+                        $$ = NEW_SUPER($2, &@$, &@1);
                     /*% ripper: super!($:2) %*/
                     }
                 | keyword_super
                     {
-                        $$ = new_zsuper(p, &@$);
+                        $$ = NEW_ZSUPER(&@$);
                     /*% ripper: zsuper! %*/
                     }
                 | primary_value '[' opt_call_args rbracket
@@ -4492,7 +4535,7 @@ brace_body	: {$$ = dyna_push(p);}[dyna]<vars>
                   max_numparam numparam it_id allow_exits
                   opt_block_param_def[args] compstmt(stmts)
                     {
-                        $$ = new_iter(p, P3_BRACE_BLOCK, $args, $compstmt, &@$);
+                        $$ = NEW_ITER(P3_BRACE_BLOCK, $args, $compstmt, &@$);
                         dyna_pop(p, $dyna);
                     /*% ripper: brace_block!($:args, $:compstmt) %*/
                         restore_block_exit(p, $allow_exits);
@@ -4506,7 +4549,7 @@ do_body 	:   {
                   max_numparam numparam it_id allow_exits
                   opt_block_param_def[args] bodystmt
                     {
-                        $$ = new_iter(p, P3_DO_BLOCK, $args, $bodystmt, &@$);
+                        $$ = NEW_ITER(P3_DO_BLOCK, $args, $bodystmt, &@$);
                         CMDARG_POP();
                         dyna_pop(p, $dyna);
                     /*% ripper: do_block!($:args, $:bodystmt) %*/
@@ -4619,27 +4662,27 @@ p_top_expr_body : p_expr
                 | p_expr ','
                     {
                         p3_value_t value = p3_values(p, 1, (p3_from_node($1)));
-                        $$ = new_aryptn(p, NULL, p3_to_sequence(value), new_implicit_rest(p, &@2), NULL, &@$, NULL, NULL);
+                        $$ = NEW_ARYPTN(NULL, p3_to_sequence(value), new_implicit_rest(p, &@2), NULL, &@$, NULL, NULL);
                     /*% ripper: aryptn!(Qnil, [$:1], Qnil, Qnil) %*/
                     }
                 | p_expr ',' p_args
                     {
-                        $$ = new_aryptn(p, NULL, p3_to_sequence(p3_pattern_prepend(p, p3_from_node($1), p3_sequence_at(p3_from_sequence($3), 0))), p3_to_node(p3_sequence_at(p3_from_sequence($3), 1)), p3_to_sequence(p3_sequence_at(p3_from_sequence($3), 2)), &@$, NULL, NULL);
+                        $$ = NEW_ARYPTN(NULL, p3_to_sequence(p3_pattern_prepend(p, p3_from_node($1), p3_sequence_at(p3_from_sequence($3), 0))), p3_to_node(p3_sequence_at(p3_from_sequence($3), 1)), p3_to_sequence(p3_sequence_at(p3_from_sequence($3), 2)), &@$, NULL, NULL);
                     /*% ripper: aryptn!(Qnil, aryptn_pre_args(p, $:1, $:3[0]), *$:3[1..2]) %*/
                     }
                 | p_find
                     {
-                        $$ = new_fndptn(p, NULL, p3_to_node(p3_sequence_at(p3_from_sequence($1), 0)), p3_to_sequence(p3_sequence_at(p3_from_sequence($1), 1)), p3_to_node(p3_sequence_at(p3_from_sequence($1), 2)), &@$, NULL, NULL);
+                        $$ = NEW_FNDPTN(NULL, p3_to_node(p3_sequence_at(p3_from_sequence($1), 0)), p3_to_sequence(p3_sequence_at(p3_from_sequence($1), 1)), p3_to_node(p3_sequence_at(p3_from_sequence($1), 2)), &@$, NULL, NULL);
                     /*% ripper: fndptn!(Qnil, *$:1[0..2]) %*/
                     }
                 | p_args_tail
                     {
-                        $$ = new_aryptn(p, NULL, p3_to_sequence(p3_sequence_at(p3_from_sequence($1), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($1), 1)), p3_to_sequence(p3_sequence_at(p3_from_sequence($1), 2)), &@$, NULL, NULL);
+                        $$ = NEW_ARYPTN(NULL, p3_to_sequence(p3_sequence_at(p3_from_sequence($1), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($1), 1)), p3_to_sequence(p3_sequence_at(p3_from_sequence($1), 2)), &@$, NULL, NULL);
                     /*% ripper: aryptn!(Qnil, *$:1[0..2]) %*/
                     }
                 | p_kwargs
                     {
-                        $$ = new_hshptn(p, NULL, p3_to_sequence(p3_sequence_at(p3_from_sequence($1), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($1), 1)), &@$, NULL, NULL);
+                        $$ = NEW_HSHPTN(NULL, p3_to_sequence(p3_sequence_at(p3_from_sequence($1), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($1), 1)), &@$, NULL, NULL);
                     /*% ripper: hshptn!(Qnil, *$:1[0..1]) %*/
                     }
                 ;
@@ -4692,62 +4735,62 @@ p_expr_basic	: p_value
                 | p_const p_lparen[p_pktbl] p_args rparen
                     {
                         pop_pktbl(p, $p_pktbl);
-                        $$ = new_aryptn(p, $p_const, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_args), 1)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 2)), &@$, &@p_pktbl, &@rparen);
+                        $$ = NEW_ARYPTN($p_const, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_args), 1)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 2)), &@$, &@p_pktbl, &@rparen);
                     /*% ripper: aryptn!($:p_const, *$:p_args[0..2]) %*/
                     }
                 | p_const p_lparen[p_pktbl] p_find rparen
                     {
                         pop_pktbl(p, $p_pktbl);
-                        $$ = new_fndptn(p, $p_const, p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 0)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_find), 1)), p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 2)), &@$, &@p_pktbl, &@rparen);
+                        $$ = NEW_FNDPTN($p_const, p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 0)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_find), 1)), p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 2)), &@$, &@p_pktbl, &@rparen);
                     /*% ripper: fndptn!($:p_const, *$:p_find[0..2]) %*/
                     }
                 | p_const p_lparen[p_pktbl] p_kwargs rparen
                     {
                         pop_pktbl(p, $p_pktbl);
-                        $$ = new_hshptn(p, $p_const, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_kwargs), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_kwargs), 1)), &@$, &@p_pktbl, &@rparen);
+                        $$ = NEW_HSHPTN($p_const, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_kwargs), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_kwargs), 1)), &@$, &@p_pktbl, &@rparen);
                     /*% ripper: hshptn!($:p_const, *$:p_kwargs[0..1]) %*/
                     }
                 | p_const '(' rparen
                     {
-                        $$ = new_aryptn(p, $p_const, NULL, NULL, NULL, &@$, &@2, &@rparen);
+                        $$ = NEW_ARYPTN($p_const, NULL, NULL, NULL, &@$, &@2, &@rparen);
                         /*% ripper: aryptn!($:p_const, Qnil, Qnil, Qnil) %*/
                     }
                 | p_const p_lbracket[p_pktbl] p_args rbracket
                     {
                         pop_pktbl(p, $p_pktbl);
-                        $$ = new_aryptn(p, $p_const, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_args), 1)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 2)), &@$, &@p_pktbl, &@rbracket);
+                        $$ = NEW_ARYPTN($p_const, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_args), 1)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 2)), &@$, &@p_pktbl, &@rbracket);
                     /*% ripper: aryptn!($:p_const, *$:p_args[0..2]) %*/
                     }
                 | p_const p_lbracket[p_pktbl] p_find rbracket
                     {
                         pop_pktbl(p, $p_pktbl);
-                        $$ = new_fndptn(p, $p_const, p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 0)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_find), 1)), p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 2)), &@$, &@p_pktbl, &@rbracket);
+                        $$ = NEW_FNDPTN($p_const, p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 0)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_find), 1)), p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 2)), &@$, &@p_pktbl, &@rbracket);
                     /*% ripper: fndptn!($:p_const, *$:p_find[0..2]) %*/
                     }
                 | p_const p_lbracket[p_pktbl] p_kwargs rbracket
                     {
                         pop_pktbl(p, $p_pktbl);
-                        $$ = new_hshptn(p, $p_const, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_kwargs), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_kwargs), 1)), &@$, &@p_pktbl, &@rbracket);
+                        $$ = NEW_HSHPTN($p_const, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_kwargs), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_kwargs), 1)), &@$, &@p_pktbl, &@rbracket);
                     /*% ripper: hshptn!($:p_const, *$:p_kwargs[0..1]) %*/
                     }
                 | p_const '[' rbracket
                     {
-                        $$ = new_aryptn(p, $p_const, NULL, NULL, NULL, &@$, &@2, &@rbracket);
+                        $$ = NEW_ARYPTN($p_const, NULL, NULL, NULL, &@$, &@2, &@rbracket);
                     /*% ripper: aryptn!($:p_const, Qnil, Qnil, Qnil) %*/
                     }
                 | tLBRACK p_args rbracket
                     {
-                        $$ = new_aryptn(p, NULL, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_args), 1)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 2)), &@$, &@tLBRACK, &@rbracket);
+                        $$ = NEW_ARYPTN(NULL, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_args), 1)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_args), 2)), &@$, &@tLBRACK, &@rbracket);
                     /*% ripper: aryptn!(Qnil, *$:p_args[0..2]) %*/
                     }
                 | tLBRACK p_find rbracket
                     {
-                        $$ = new_fndptn(p, NULL, p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 0)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_find), 1)), p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 2)), &@$, &@tLBRACK, &@rbracket);
+                        $$ = NEW_FNDPTN(NULL, p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 0)), p3_to_sequence(p3_sequence_at(p3_from_sequence($p_find), 1)), p3_to_node(p3_sequence_at(p3_from_sequence($p_find), 2)), &@$, &@tLBRACK, &@rbracket);
                     /*% ripper: fndptn!(Qnil, *$:p_find[0..2]) %*/
                     }
                 | tLBRACK rbracket
                     {
-                        $$ = new_aryptn(p, NULL, NULL, NULL, NULL, &@$, &@tLBRACK, &@rbracket);
+                        $$ = NEW_ARYPTN(NULL, NULL, NULL, NULL, &@$, &@tLBRACK, &@rbracket);
                     /*% ripper: aryptn!(Qnil, Qnil, Qnil, Qnil) %*/
                     }
                 | tLBRACE p_pktbl lex_ctxt[ctxt]
@@ -4758,12 +4801,12 @@ p_expr_basic	: p_value
                     {
                         pop_pktbl(p, $p_pktbl);
                         p->ctxt.in_kwarg = $ctxt.in_kwarg;
-                        $$ = new_hshptn(p, NULL, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_kwargs), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_kwargs), 1)), &@$, &@tLBRACE, &@rbrace);
+                        $$ = NEW_HSHPTN(NULL, p3_to_sequence(p3_sequence_at(p3_from_sequence($p_kwargs), 0)), p3_to_node(p3_sequence_at(p3_from_sequence($p_kwargs), 1)), &@$, &@tLBRACE, &@rbrace);
                     /*% ripper: hshptn!(Qnil, *$:p_kwargs[0..1]) %*/
                     }
                 | tLBRACE rbrace
                     {
-                        $$ = new_hshptn(p, NULL, NULL, NULL, &@$, &@tLBRACE, &@rbrace);
+                        $$ = NEW_HSHPTN(NULL, NULL, NULL, &@$, &@tLBRACE, &@rbrace);
                     /*% ripper: hshptn!(Qnil, Qnil, Qnil) %*/
                     }
                 | tLPAREN p_pktbl p_expr rparen
@@ -4838,12 +4881,12 @@ p_find		: p_rest ',' p_args_post ',' p_rest
 p_rest		: tSTAR tIDENTIFIER
                     {
                         error_duplicate_pattern_variable(p, $2, &@2);
-                        $$ = new_splat(p, assignable(p, $2, &@2), &@$, &@1);
+                        $$ = NEW_SPLAT(assignable(p, $2, &@2), &@$, &@1);
                     /*% ripper: var_field!($:2) %*/
                     }
                 | tSTAR
                     {
-                        $$ = new_splat(p, NULL, &@$, &@1);
+                        $$ = NEW_SPLAT(NULL, &@$, &@1);
                     /*% ripper: var_field!(Qnil) %*/
                     }
                 ;
@@ -5012,12 +5055,12 @@ p_expr_ref	: '^' tLPAREN expr_value rparen
 
 p_const 	: tCOLON3 cname
                     {
-                        $$ = new_const_ref(p, P3_TOP_CONST_REF, NULL, $2, &@$, &@1, &@2);
+                        $$ = NEW_COLON3(P3_TOP_CONST_REF, $2, &@$, &@1, &@2);
                     /*% ripper: top_const_ref!($:2) %*/
                     }
                 | p_const tCOLON2 cname
                     {
-                        $$ = new_const_ref(p, P3_CONST_PATH_REF, $1, $3, &@$, &@2, &@3);
+                        $$ = NEW_COLON2(P3_CONST_PATH_REF, $1, $3, &@$, &@2, &@3);
                     /*% ripper: const_path_ref!($:1, $:3) %*/
                     }
                 | tCONSTANT
@@ -5036,7 +5079,7 @@ opt_rescue	: k_rescue exc_list exc_var then
                             operator_loc = @3;
                             operator_loc.length = 2;
                         }
-                        $$ = new_resbody(p, $2, $3, $5, $6, &@$, &@1, &operator_loc, THEN_LOC($4, &@4));
+                        $$ = NEW_RESBODY($2, $3, $5, $6, &@$, &@1, &operator_loc, THEN_LOC($4, &@4));
                     /*% ripper: rescue!($:2, $:3, $:5, $:6) %*/
                     }
                 | none
@@ -5065,7 +5108,7 @@ exc_var		: tASSOC lhs
 opt_ensure	: k_ensure stmts terms?
                     {
                         p->ctxt.in_rescue = $1.in_rescue;
-                        $$ = new_ensure(p, $2, &@$, &@1);
+                        $$ = NEW_ENSURE($2, &@$, &@1);
                         void_expr(p, void_stmts(p, $2));
                     /*% ripper: ensure!($:2) %*/
                     }
@@ -5302,7 +5345,7 @@ symbol		: ssym
 ssym		: tSYMBEG sym
                     {
                         SET_LEX_STATE(EXPR_END);
-                        $$ = new_symbol(p, $2, &@$, &@1, &@2);
+                        $$ = NEW_SYM($2, &@$, &@1, &@2);
                     /*% ripper: symbol_literal!(symbol!($:2)) %*/
                     }
                 ;
@@ -5359,7 +5402,7 @@ var_ref		: user_variable
                         /*% ripper: var_ref!($:1) %*/
                         }
                         else {
-                            $$ = new_vcall(p, $1, &@$);
+                            $$ = NEW_VCALL($1, &@$);
                         /*% ripper: vcall!($:1) %*/
                         }
                     }
