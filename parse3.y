@@ -244,7 +244,7 @@ static pm_constant_id_t p3_text_name(struct parse3_data *q, p3_value_t value);
 static pm_node_list_t p3_list(struct parse3_data *q, p3_value_t value);
 static pm_statements_node_t *p3_statements(struct parse3_data *q, p3_value_t value);
 static pm_arguments_node_t *p3_args(struct parse3_data *q, p3_value_t value);
-static pm_node_t *p3_reference(struct parser_params *p, ID id, int type, bool target, pm_location_t loc);
+static pm_node_t *p3_reference(struct parser_params *p, ID id, int type, bool target, uint32_t depth, pm_location_t loc);
 static pm_node_t *p3_multi_target(struct parse3_data *q, p3_value_t values, pm_location_t loc);
 static pm_node_t *p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location_t loc, pm_location_t op);
 static pm_call_node_t *p3_call(struct parse3_data *q, pm_node_t *receiver, ID name, p3_value_t args, pm_location_t loc);
@@ -370,6 +370,7 @@ static pm_node_t *new_case(struct parser_params *p, pm_node_t *predicate, struct
 static pm_node_t *new_for(struct parser_params *p, p3_value_t index, pm_node_t *collection, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *for_keyword, const YYLTYPE *index_location, const YYLTYPE *in_keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword);
 static pm_node_t *new_aryptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *pre, pm_node_t *rest_value, struct p3_sequence *post, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_fndptn(struct parser_params *p, pm_node_t *constant, pm_node_t *left_value, struct p3_sequence *requireds, pm_node_t *right_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_implicit_pattern_target(struct parser_params *p, ID id, const pm_symbol_node_t *key);
 static pm_node_t *new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *elements, pm_node_t *rest_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static p3_value_t p3_values(struct parser_params *p, size_t count, ...);
 static p3_value_t parse3_scan(struct parser_params *p, int kind, p3_value_t raw);
@@ -5031,7 +5032,8 @@ p_kw		: p_kw_label p_expr
                             yyerror1(&@1, "key must be valid as local variables");
                         }
                         error_duplicate_pattern_variable(p, id, &@1);
-                        $$ = p3_to_sequence(p3_values(p, 2, (p3_from_node($1)), (P3_NONE)));
+                        pm_node_t *target = new_implicit_pattern_target(p, id, (pm_symbol_node_t *)$1);
+                        $$ = p3_to_sequence(p3_values(p, 2, p3_from_node($1), p3_from_node(target)));
                     /*% ripper: [$:1, Qnil] %*/
                     }
                 ;
@@ -10622,7 +10624,7 @@ parse3_printf(struct parser_params *p, const char *fmt, ...)
 }
 
 static int
-assignable0(struct parser_params *p, ID id, const char **err)
+assignable0(struct parser_params *p, ID id, const char **err, uint32_t *depth)
 {
     if (!id) return -1;
     switch (id) {
@@ -10649,28 +10651,52 @@ assignable0(struct parser_params *p, ID id, const char **err)
         return -1;
     }
     int type = id_type(id);
-    if (type == ID_CONST && p->ctxt.in_def) {
+    switch (type) {
+      case ID_LOCAL:
+      default:
+        /* Recovery can supply an operator ID with a negative id_type. */
+        if (dyna_in_block(p)) {
+            if (p->max_numparam > NO_PARAM && NUMPARAM_ID_P(id)) {
+                compile_error(p, "Can't assign to numbered parameter _%d", NUMPARAM_ID_TO_IDX(id));
+                return -1;
+            }
+            if (numparam_name(p, id)) return -1;
+            if (dvar_defined(p, id) || local_id(p, id)) return ID_LOCAL;
+            dyna_var(p, id);
+        }
+        else {
+            if (local_id(p, id)) return ID_LOCAL;
+            local_var(p, id);
+        }
+        /* An outer declaration later in the source must not capture this local. */
+        *depth = UINT32_MAX;
+        return ID_LOCAL;
+      case ID_GLOBAL:
+      case ID_INSTANCE:
+      case ID_CLASS:
+        return type;
+      case ID_CONST:
+        if (!p->ctxt.in_def) return type;
         *err = "dynamic constant assignment";
         return -1;
     }
-    return type;
 }
 
 static pm_node_t *
 assignable(struct parser_params *p, ID id, const YYLTYPE *location)
 {
     const char *err = 0;
-    int type = assignable0(p, id, &err);
+    uint32_t depth = 0;
+    int type = assignable0(p, id, &err, &depth);
     if (!id) return 0;
-    if (!err) return p3_reference(p, id, type, true, *location);
+    if (type >= 0) return p3_reference(p, id, type, true, depth, *location);
 
 #ifndef RIPPER
-    yyerror1(location, err);
+    if (err) yyerror1(location, err);
 #else
-    set_value(assign_error(p, err, p->s_lvalue));
+    if (err) set_value(assign_error(p, err, p->s_lvalue));
 #endif
-    struct parse3_data *q = p->prism;
-    return (pm_node_t *)(NEW_PM_NODE(error_recovery, ERROR_RECOVERY, *location));
+    return NEW_ERROR(location);
 }
 
 static int
@@ -13262,7 +13288,7 @@ gettable(struct parser_params *p, ID id, const YYLTYPE *location)
             if (dyna_in_block(p) && NUMPARAM_ID_P(id) &&
                 parser_numbered_param(p, NUMPARAM_ID_TO_IDX(id))) {
                 if (numparam_nested_p(p) || it_used_p(p)) return 0;
-                pm_node_t *node = p3_reference(p, id, type, false, loc);
+                pm_node_t *node = p3_reference(p, id, type, false, 0, loc);
                 if (!p->lvtbl->numparam.current) p->lvtbl->numparam.current = node;
                 return node;
             }
@@ -13287,32 +13313,11 @@ gettable(struct parser_params *p, ID id, const YYLTYPE *location)
     }
     else if (type == ID_INTERNAL && !lvar_defined(p, id))
         return NEW_VCALL(id, location);
-    return p3_reference(p, id, type, false, loc);
+    return p3_reference(p, id, type, false, 0, loc);
 }
 
 static pm_node_t *
-new_local_target(struct parser_params *p, ID id, pm_constant_id_t name, pm_location_t loc)
-{
-    struct parse3_data *q = p->prism;
-    if (dyna_in_block(p) && NUMPARAM_ID_P(id)) {
-        if (p->max_numparam > NO_PARAM)
-            compile_error(p, "Can't assign to numbered parameter _%d", NUMPARAM_ID_TO_IDX(id));
-        else
-            numparam_name(p, id);
-        return NEW_ERROR(&loc);
-    }
-    bool declaration = !lvar_defined(p, id);
-    if (declaration) local_var(p, id);
-    pm_local_variable_target_node_t *n = NEW_PM_NODE(local_variable_target, LOCAL_VARIABLE_TARGET, loc);
-    n->name = name;
-    /* Preserve lexical declaration order until scope resolution. An
-     * outer assignment appearing later must not capture this local. */
-    n->depth = declaration ? UINT32_MAX : 0;
-    return &n->base;
-}
-
-static pm_node_t *
-p3_reference(struct parser_params *p, ID id, int type, bool target, pm_location_t loc)
+p3_reference(struct parser_params *p, ID id, int type, bool target, uint32_t depth, pm_location_t loc)
 {
     struct parse3_data *q = p->prism;
     pm_constant_id_t name = p3_name(q, id);
@@ -13334,7 +13339,12 @@ p3_reference(struct parser_params *p, ID id, int type, bool target, pm_location_
       P3_READ_CASE(ID_GLOBAL, global_variable, GLOBAL_VARIABLE)
 #undef P3_READ_CASE
       default: {
-        if (target) return new_local_target(p, id, name, loc);
+        if (target) {
+            pm_local_variable_target_node_t *n = NEW_PM_NODE(local_variable_target, LOCAL_VARIABLE_TARGET, loc);
+            n->name = name;
+            n->depth = depth;
+            return &n->base;
+        }
         pm_local_variable_read_node_t *n = NEW_PM_NODE(local_variable_read, LOCAL_VARIABLE_READ, loc);
         n->name = name;
         return &n->base;
@@ -14528,7 +14538,6 @@ p3_match_write(struct parser_params *p, pm_call_node_t *call, const pm_regexp_ma
         const pm_regexp_capture_t *capture = &match->captures[i];
         p3_value_t name = p3_text_new(q, (const char *)capture->name, capture->length);
         ID id;
-        pm_constant_id_t constant;
         bool duplicate;
 
         name.token->encoding = p->enc;
@@ -14546,8 +14555,7 @@ p3_match_write(struct parser_params *p, pm_call_node_t *call, const pm_regexp_ma
         }
         if (duplicate)
             continue;
-        constant = p3_text_name(q, name);
-        pm_node_t *target = new_local_target(p, id, constant, capture->location);
+        pm_node_t *target = assignable(p, id, &capture->location);
         if (target->type == PM_LOCAL_VARIABLE_TARGET_NODE)
             pm_node_list_append(q->arena, &node->targets, target);
     }
@@ -16428,6 +16436,15 @@ new_fndptn(struct parser_params *p, pm_node_t *constant, pm_node_t *left_value, 
 }
 
 static pm_node_t *
+new_implicit_pattern_target(struct parser_params *p, ID id, const pm_symbol_node_t *key)
+{
+    struct parse3_data *q = p->prism;
+    pm_implicit_node_t *implicit = NEW_PM_NODE(implicit, IMPLICIT, key->content_loc);
+    implicit->value = assignable(p, id, &key->content_loc);
+    return &implicit->base;
+}
+
+static pm_node_t *
 new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *elements, pm_node_t *rest_value,
            const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing)
 {
@@ -16446,16 +16463,6 @@ new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *ele
             pm_assoc_node_t *assoc = NEW_PM_NODE(assoc, ASSOC, p3_join(key->location, p3_vloc(value)));
             assoc->key = key;
             assoc->value = p3_as_node(p, value);
-            if (!assoc->value) {
-                pm_symbol_node_t *symbol = (pm_symbol_node_t *)key;
-                pm_location_t name_loc = symbol->content_loc;
-                pm_constant_id_t name = pm_parser_constant_insert(q->parser, pm_string_source(&symbol->unescaped),
-                                                                  pm_string_length(&symbol->unescaped));
-                ID id = rb_intern_str(pattern_key_string(p, key));
-                pm_implicit_node_t *implicit = NEW_PM_NODE(implicit, IMPLICIT, name_loc);
-                implicit->value = new_local_target(p, id, name, name_loc);
-                assoc->value = &implicit->base;
-            }
             pm_node_list_append(q->arena, &n->elements, &assoc->base);
         }
     n->opening_loc = optional_location(opening);
