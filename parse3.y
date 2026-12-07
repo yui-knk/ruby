@@ -102,6 +102,7 @@ struct parse3_data;
 struct def_head;
 struct lex_context;
 enum p3_value_kind { P3_ABSENT, P3_NODE, P3_TEXT, P3_NUMBER, P3_SEQUENCE };
+
 struct p3_token {
     const char *bytes;
     size_t length;
@@ -122,6 +123,7 @@ typedef struct {
         int number;
     };
 } p3_value_t;
+
 /* Unfinished node lists use Prism's growable storage. Heterogeneous syntax
  * tuples (parameter tails and pattern components) use C values, never Ruby. */
 struct p3_sequence {
@@ -132,6 +134,7 @@ struct p3_sequence {
     p3_value_t *values;
     pm_location_t opening, closing, trailing_comma;
 };
+
 /* A Prism StatementsNode with growable storage while its grammar rule is
  * still reducing. Its body remains directly readable as a Prism node list. */
 struct parse3_statements {
@@ -141,24 +144,29 @@ struct parse3_statements {
     uint32_t end_offset;
     bool trailing_semicolon;
 };
+
 /* Some parse.y semantic values have a different location from the Prism node. */
 struct parse3_begin {
     pm_begin_node_t node;
     pm_location_t statement_location;
 };
+
 struct parse3_parentheses {
     pm_parentheses_node_t node;
     pm_location_t statement_location;
 };
+
 struct parse3_ensure {
     pm_ensure_node_t node;
     pm_location_t body_location;
     uint32_t end_offset;
 };
+
 struct parse3_rescue {
     pm_rescue_node_t node;
     uint32_t end_offset;
 };
+
 struct p3_regexp_literal {
     pm_string_node_t node;
 #ifdef RIPPER
@@ -168,21 +176,34 @@ struct p3_regexp_literal {
     bool onig_error;
 #endif
 };
+
 struct p3_string_segment { uint32_t start, end, cooked_end; };
+
 struct p3_segment_list { struct p3_string_segment *values; uint32_t size, capacity; };
+
 struct p3_token_list { struct p3_token **values; uint32_t size, capacity; bool unordered; };
+
 struct pattern_table { st_table *table; struct pattern_table *next; };
+
 struct case_labels {
     st_table *table;
     struct case_labels *prev;
 };
+
 struct p3_delimiter { pm_node_t *node; pm_location_t opening, closing; struct p3_delimiter *next; };
+
 #define P3_NONE ((p3_value_t){0})
+
 static inline bool p3_none_p(p3_value_t v) { return v.kind == P3_ABSENT; }
+
 static inline bool p3_sequence_p(p3_value_t v) { return v.kind == P3_SEQUENCE; }
+
 static inline bool p3_text_p(p3_value_t v) { return v.kind == P3_TEXT; }
+
 static inline p3_value_t p3_number(int n) { return (p3_value_t){.kind = P3_NUMBER, .number = n}; }
+
 static inline long p3_sequence_size(p3_value_t v) { return v.kind != P3_SEQUENCE ? 0 : v.sequence->nodes_only ? v.sequence->nodes.size : v.sequence->size; }
+
 static inline p3_value_t p3_sequence_at(p3_value_t v, long i) {
     if (v.kind != P3_SEQUENCE) return P3_NONE;
     long size = p3_sequence_size(v);
@@ -191,14 +212,22 @@ static inline p3_value_t p3_sequence_at(p3_value_t v, long i) {
     if (v.sequence->nodes_only) return (p3_value_t){.kind = P3_NODE, .node = v.sequence->nodes.nodes[i]};
     return v.sequence->values[i];
 }
+
 static inline const char * p3_text_ptr(p3_value_t);
 static inline long p3_text_size(p3_value_t);
+
 static inline p3_value_t p3_from_node(pm_node_t *n) { return n ? (p3_value_t){.kind=P3_NODE, .node=n} : P3_NONE; }
+
 static inline p3_value_t p3_from_token(struct p3_token *t) { return t ? (p3_value_t){.kind=P3_TEXT, .token=t} : P3_NONE; }
+
 static inline p3_value_t p3_from_sequence(struct p3_sequence *l) { return l ? (p3_value_t){.kind=P3_SEQUENCE, .sequence=l} : P3_NONE; }
+
 static inline pm_node_t *p3_to_node(p3_value_t v) { RUBY_ASSERT(v.kind==P3_NODE || v.kind==P3_ABSENT); return v.kind==P3_NODE ? v.node : NULL; }
+
 static inline struct p3_sequence *p3_to_sequence(p3_value_t v) { RUBY_ASSERT(v.kind==P3_SEQUENCE || v.kind==P3_ABSENT); return v.kind==P3_SEQUENCE ? v.sequence : NULL; }
+
 static inline p3_value_t p3_identity(p3_value_t v) { return v; }
+
 #define p3_semantic(v) _Generic((v), pm_node_t *: p3_from_node, struct p3_sequence *: p3_from_sequence, p3_value_t: p3_identity)(v)
 
 static p3_value_t p3_sequence_push(struct parser_params *p, p3_value_t value, p3_value_t item);
@@ -296,11 +325,15 @@ static pm_node_t *new_capture_pattern(struct parser_params *p, pm_node_t *value,
 static pm_node_t *new_alt_pattern(struct parser_params *p, pm_node_t *left, pm_node_t *right, const YYLTYPE *operator, const YYLTYPE *location);
 static pm_node_t *new_splat(struct parser_params *p, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *operator);
 static pm_node_t *new_no_keywords(struct parser_params *p, const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *keyword);
+
 enum p3_const_ref_kind { P3_CONST_PATH_FIELD, P3_CONST_PATH_REF, P3_CONST_REF, P3_TOP_CONST_FIELD, P3_TOP_CONST_REF };
+
 static pm_node_t *new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *parent, ID name, const YYLTYPE *location, const YYLTYPE *delimiter, const YYLTYPE *name_location);
 static pm_node_t *new_call(struct parser_params *p, pm_node_t *receiver, ID operator, ID name, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location);
 static pm_node_t *new_field(struct parser_params *p, pm_node_t *receiver_value, ID operator, ID name_value, const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location);
+
 enum p3_aref_kind { P3_AREF, P3_AREF_FIELD };
+
 static pm_node_t *new_aref(struct parser_params *p, enum p3_aref_kind kind, pm_node_t *receiver, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static struct p3_sequence *args_add_star(struct parser_params *p, struct p3_sequence *list, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *operator);
 static struct p3_sequence *mlhs_add_post(struct parser_params *p, struct p3_sequence *head, struct p3_sequence *post, const YYLTYPE *location);
@@ -310,25 +343,37 @@ static pm_node_t *new_args_forward(struct parser_params *p, const YYLTYPE *locat
 static pm_node_t *new_array(struct parser_params *p, struct p3_sequence *elements_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_assoc(struct parser_params *p, pm_node_t *key_value, pm_node_t *value_value, const YYLTYPE *operator, const YYLTYPE *location);
 static pm_node_t *new_assoc_splat(struct parser_params *p, pm_node_t *value_value, const YYLTYPE *location, const YYLTYPE *operator);
+
 enum p3_hash_kind { P3_BARE_ASSOC_HASH, P3_HASH };
+
 enum p3_dot2_kind { P3_DOT2, P3_DOT3 };
+
 static pm_node_t *new_range(struct parser_params *p, enum p3_dot2_kind kind, pm_node_t *left, pm_node_t *right, const YYLTYPE *location, const YYLTYPE *operator);
 static void set_args_parentheses(struct parser_params *p, pm_parameters_node_t *parameters, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_paren(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing, bool transparent);
 static pm_node_t *new_string_content(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *string_append(struct parser_params *p, pm_node_t *string, pm_node_t *part_value, const YYLTYPE *location);
+
 enum p3_string_literal_kind { P3_DYNA_SYMBOL, P3_REGEXP_LITERAL, P3_STRING_LITERAL, P3_XSTRING_LITERAL };
+
 static pm_node_t *new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, int options, const YYLTYPE *location);
 static pm_node_t *new_symbol(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *name_location);
 static pm_node_t *new_embexpr(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_dvar(struct parser_params *p, pm_node_t *variable, const YYLTYPE *location, const YYLTYPE *operator);
+
 enum p3_words_add_kind { P3_QSYMBOLS_ADD, P3_QWORDS_ADD, P3_SYMBOLS_ADD, P3_WORDS_ADD };
+
 static struct p3_sequence *p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, struct p3_sequence *words, pm_node_t *word, const YYLTYPE *location);
+
 enum p3_if_kind { P3_ELSIF, P3_IF, P3_IF_MOD, P3_IFOP };
+
 enum p3_unless_kind { P3_UNLESS, P3_UNLESS_MOD };
+
 static pm_node_t *new_error(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *new_else(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword);
+
 enum p3_while_kind { P3_UNTIL, P3_UNTIL_MOD, P3_WHILE, P3_WHILE_MOD };
+
 static pm_node_t *new_while(struct parser_params *p, enum p3_while_kind kind, pm_node_t *predicate_value, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword);
 static pm_node_t *new_return(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
 static pm_node_t *new_break(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
@@ -344,10 +389,14 @@ static pm_node_t *new_kwrest_arg(struct parser_params *p, ID name_value, const Y
 static pm_node_t *new_block_arg(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
 static pm_node_t *new_implicit_rest(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *new_block_parameters(struct parser_params *p, pm_parameters_node_t *parameters, struct p3_sequence *locals, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+
 enum p3_brace_block_kind { P3_BRACE_BLOCK, P3_DO_BLOCK };
+
 static pm_block_node_t *new_iter(struct parser_params *p, enum p3_brace_block_kind kind, pm_node_t *parameters_value, pm_node_t *body_value, const YYLTYPE *location);
 static pm_node_t *new_lambda(struct parser_params *p, pm_node_t *parameters_value, pm_lambda_node_t *node, const YYLTYPE *location, const YYLTYPE *operator);
+
 enum p3_def_kind { P3_DEF, P3_DEFS };
+
 static struct def_head *new_def_head(struct parser_params *p, pm_node_t *receiver, ID name, struct lex_context ctxt, const YYLTYPE *keyword, const YYLTYPE *operator_location, const YYLTYPE *name_location);
 static pm_node_t *new_defn(struct parser_params *p, struct def_head *head, pm_parameters_node_t *parameters, pm_node_t *body, bool endless, const YYLTYPE *location, const YYLTYPE *ending);
 static pm_node_t *new_class(struct parser_params *p, pm_node_t *name, pm_node_t *superclass, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *operator, const YYLTYPE *end_keyword);
@@ -363,7 +412,9 @@ static pm_node_t *new_resbody(struct parser_params *p, struct p3_sequence *excep
 static pm_node_t *new_rescue_mod(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_body, const YYLTYPE *location, const YYLTYPE *keyword);
 static pm_node_t *new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_match(struct parser_params *p, pm_node_t *value, pm_node_t *pattern, bool required, const YYLTYPE *location, const YYLTYPE *operator);
+
 enum p3_when_kind { P3_IN, P3_WHEN };
+
 static struct p3_sequence *new_case_branch(struct parser_params *p, enum p3_when_kind kind, p3_value_t conditions, pm_node_t *body, p3_value_t subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
 static pm_node_t *new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *conditions_value, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *end_keyword);
 static pm_node_t *new_for(struct parser_params *p, p3_value_t index, pm_node_t *collection, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *for_keyword, const YYLTYPE *index_location, const YYLTYPE *in_keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword);
@@ -536,6 +587,7 @@ struct lex_context {
     unsigned int in_alt_pattern: 1;
     unsigned int capture_in_pattern: 1;
 };
+
 struct block_exit {
     pm_node_t *node;
     YYLTYPE location;
@@ -829,6 +881,7 @@ struct parser_params {
 #define NUMPARAM_ID_P(id) numparam_id_p(p, id)
 #define NUMPARAM_ID_TO_IDX(id) (unsigned int)(((id) >> ID_SCOPE_SHIFT) - (tNUMPARAM_1 - 1))
 #define NUMPARAM_IDX_TO_ID(idx) TOKEN2LOCALID((tNUMPARAM_1 - 1 + (idx)))
+
 static int
 numparam_id_p(struct parser_params *p, ID id)
 {
@@ -836,6 +889,7 @@ numparam_id_p(struct parser_params *p, ID id)
     unsigned int idx = NUMPARAM_ID_TO_IDX(id);
     return idx > 0 && idx <= NUMPARAM_MAX;
 }
+
 static bool numparam_name(struct parser_params *p, ID id);
 static struct numparam_save numparam_push(struct parser_params *p);
 static void numparam_pop(struct parser_params *p, const struct numparam_save *save);
@@ -1109,11 +1163,13 @@ set_begin_end(pm_begin_node_t *begin, pm_location_t end)
 static void
 set_body_end(pm_node_t *body, pm_location_t scope, pm_location_t end)
 {
-    if (!body || body->type != PM_BEGIN_NODE)
+    if (!body || body->type != PM_BEGIN_NODE) {
         return;
+    }
     pm_begin_node_t *begin = (pm_begin_node_t *)body;
-    if (begin->begin_keyword_loc.length)
+    if (begin->begin_keyword_loc.length) {
         return;
+    }
     begin->base.location = scope;
     set_begin_end(begin, end);
 }
@@ -1125,8 +1181,9 @@ set_embraced_location(struct parser_params *p, pm_block_node_t *node, const YYLT
     node->closing_loc = *end;
     node->base.location = p3_join(node->opening_loc, node->closing_loc);
     if (node->parameters &&
-        (node->parameters->type == PM_NUMBERED_PARAMETERS_NODE || node->parameters->type == PM_IT_PARAMETERS_NODE))
+        (node->parameters->type == PM_NUMBERED_PARAMETERS_NODE || node->parameters->type == PM_IT_PARAMETERS_NODE)) {
         node->parameters->location = node->base.location;
+    }
     set_body_end(node->body, node->base.location, node->closing_loc);
 }
 
@@ -2580,8 +2637,9 @@ program		:  {
                         SET_LEX_STATE(EXPR_BEG);
                         local_push(p, ifndef_ripper(1)+0);
                         /* jumps are possible in the top-level loop. */
-                        if (!ifndef_ripper((p->prism->parser->command_line & (PM_OPTIONS_COMMAND_LINE_N | PM_OPTIONS_COMMAND_LINE_P))) + 0)
+                        if (!ifndef_ripper((p->prism->parser->command_line & (PM_OPTIONS_COMMAND_LINE_N | PM_OPTIONS_COMMAND_LINE_P))) + 0) {
                             init_block_exit(p);
+                        }
                     }
                   compstmt(top_stmts)
                     {
@@ -4199,8 +4257,9 @@ k_end		: keyword_end
 
 k_return	: keyword_return
                     {
-                        if (p->ctxt.cant_return && !dyna_in_block(p))
+                        if (p->ctxt.cant_return && !dyna_in_block(p)) {
                             exit_error(p, &@1, "Invalid return in class/module body");
+                        }
                     }
                 ;
 
@@ -4224,8 +4283,9 @@ k_next_arg	: keyword_next
 
 k_yield 	: keyword_yield
                     {
-                        if (!p->ctxt.in_defined && !p->ctxt.in_def && !ifdef_ripper(0, p->prism->options->scopes_count))
+                        if (!p->ctxt.in_defined && !p->ctxt.in_def && !ifdef_ripper(0, p->prism->options->scopes_count)) {
                             exit_error(p, &@1, "Invalid yield");
+                        }
                     }
                 ;
 
@@ -4471,8 +4531,9 @@ f_larglist	: '(' f_largs[args] opt_bv_decl ')'
                 | f_largs[args]
                     {
                         p->ctxt.in_argdef = 0;
-                        if (!p3_empty_parameters($args))
+                        if (!p3_empty_parameters($args)) {
                             p->max_numparam = ORDINAL_PARAM;
+                        }
                         $$ = new_block_parameters(p, $args, NULL, &@$, NULL, NULL);
                     }
                 ;
@@ -5114,8 +5175,9 @@ p_variable	: tIDENTIFIER
 p_var_ref	: '^' tIDENTIFIER
                     {
                         if (!lvar_defined(p, $2) &&
-                            !(dyna_in_block(p) && (NUMPARAM_ID_P($2) || $2 == idIt)))
+                            !(dyna_in_block(p) && (NUMPARAM_ID_P($2) || $2 == idIt))) {
                             yyerror1(&@2, "no such local variable");
+                        }
                         $$ = new_pinned_variable(p, $2, &@$, &@1, &@2);
                     /*% ripper: var_ref!($:2) %*/
                     }
@@ -6031,6 +6093,7 @@ parse3_set_literal(struct parser_params *p, p3_value_t value)
     if (value.kind == P3_NODE) p->lval->node = value.node;
     else p->lval->value = value;
 }
+
 #define set_parser_s_value(x) parse3_set_literal(p, (x))
 
 # define parse3_string_payload(p,x) parse3_string(p,(x))
@@ -6087,6 +6150,7 @@ parse3_dispatch_token(struct parser_params *p, enum yytokentype t)
 
     parse3_set_token(p, t, parse3_token_value(p, t));
 }
+
 #define dispatch_scan_event(p, t) parse3_dispatch_token(p, t)
 
 static void
@@ -6117,6 +6181,7 @@ parse3_dispatch_delayed_token(struct parser_params *p, enum yytokentype t)
     p->ruby_sourceline = saved_line;
     p->lex.ptok = saved_tokp;
 }
+
 #define dispatch_delayed_token(p, t) parse3_dispatch_delayed_token(p, t)
 
 static inline int
@@ -6292,6 +6357,7 @@ vtable_alloc_gen(struct parser_params *p, int line, struct vtable *prev)
     tbl->prev = prev;
     return tbl;
 }
+
 #define vtable_alloc(prev) vtable_alloc_gen(p, __LINE__, prev)
 
 static void
@@ -6305,6 +6371,7 @@ vtable_free_gen(struct parser_params *p, int line, const char *name,
         ruby_xfree_sized(tbl, sizeof(*tbl));
     }
 }
+
 #define vtable_free(tbl) vtable_free_gen(p, __LINE__, #tbl, tbl)
 
 static void
@@ -6321,6 +6388,7 @@ vtable_add_gen(struct parser_params *p, int line, const char *name,
     }
     tbl->tbl[tbl->pos++] = id;
 }
+
 #define vtable_add(tbl, id) vtable_add_gen(p, __LINE__, #tbl, tbl, id)
 
 #define vtable_pop(tbl, n) vtable_pop_gen(p, __LINE__, #tbl, tbl, n)
@@ -6467,6 +6535,7 @@ new_heredoc(struct parser_params *p)
 #define peekc_n(p,n) (lex_eol_n_p(p, n) ? -1 : (unsigned char)(p)->lex.pcur[n])
 
 #define add_delayed_token(p, tok, end) parser_add_delayed_token(p, tok, end, __LINE__)
+
 static void
 parser_add_delayed_token(struct parser_params *p, const char *tok, const char *end, int line)
 {
@@ -6568,6 +6637,7 @@ nextc0(struct parser_params *p, int set_encoding)
 
     return c;
 }
+
 #define nextc(p) nextc0(p, TRUE)
 
 static void
@@ -6954,8 +7024,9 @@ read_escape(struct parser_params *p, int flags, const char *begin)
             }
             c = read_escape(p, flags|ESCAPE_CONTROL, begin);
         }
-        else if (c == '?')
+        else if (c == '?') {
             return 0177;
+        }
         else if (c == -1) goto eof;
         else if (!ISASCII(c)) {
             tokskip_mbchar(p);
@@ -7200,6 +7271,7 @@ parser_update_heredoc_indent(struct parser_params *p, int c)
 }
 
 static void parser_mixed_error(struct parser_params *p, rb_encoding *enc1, rb_encoding *enc2);
+
 static void
 parser_mixed_error(struct parser_params *p, rb_encoding *enc1, rb_encoding *enc2)
 {
@@ -7210,6 +7282,7 @@ parser_mixed_error(struct parser_params *p, rb_encoding *enc1, rb_encoding *enc2
 }
 
 static void parser_mixed_escape(struct parser_params *p, const char *beg, rb_encoding *enc1, rb_encoding *enc2);
+
 static void
 parser_mixed_escape(struct parser_params *p, const char *beg, rb_encoding *enc1, rb_encoding *enc2)
 {
@@ -7726,35 +7799,43 @@ p3_indent_source(const pm_node_t *node, void *opaque)
     uint32_t size = (uint32_t)RSTRING_LEN(state->data->source);
     if (node->type == PM_EMBEDDED_STATEMENTS_NODE || node->type == PM_EMBEDDED_VARIABLE_NODE) {
         uint32_t start = node->location.start;
-        if (start == 0 || source[start - 1] == '\n')
+        if (start == 0 || source[start - 1] == '\n') {
             state->width = 0;
+        }
         return PM_VISIT_SKIP;
     }
-    if (node->type != PM_STRING_NODE)
+    if (node->type != PM_STRING_NODE) {
         return PM_VISIT_DESCEND;
+    }
     const pm_string_node_t *string = (const pm_string_node_t *)node;
     uint32_t start = string->content_loc.start, end = start + string->content_loc.length;
-    if (end > size)
+    if (end > size) {
         end = size;
+    }
     while (start < end) {
         if (start == 0 || source[start - 1] == '\n') {
             uint32_t cursor = start;
             int column = 0;
             while (cursor < size) {
-                if (source[cursor] == ' ')
+                if (source[cursor] == ' ') {
                     column++;
-                else if (source[cursor] == '\t')
+                }
+                else if (source[cursor] == '\t') {
                     column = (column / 8 + 1) * 8;
-                else
+                }
+                else {
                     break;
+                }
                 cursor++;
             }
-            if (cursor < size && source[cursor] != '\n' && source[cursor] != '\r' && column < state->width)
+            if (cursor < size && source[cursor] != '\n' && source[cursor] != '\r' && column < state->width) {
                 state->width = column;
+            }
         }
         const char *newline = memchr(source + start, '\n', end - start);
-        if (!newline)
+        if (!newline) {
             break;
+        }
         start = (uint32_t)(newline - source) + 1;
     }
     return PM_VISIT_SKIP;
@@ -7763,12 +7844,14 @@ p3_indent_source(const pm_node_t *node, void *opaque)
 static void
 p3_dedent_text(struct parse3_data *q, pm_node_t *node, int width)
 {
-    if (node->type != PM_STRING_NODE)
+    if (node->type != PM_STRING_NODE) {
         return;
+    }
     pm_string_node_t *string = (pm_string_node_t *)node;
     uint32_t start = string->content_loc.start;
-    if (start && RSTRING_PTR(q->source)[start - 1] != '\n')
+    if (start && RSTRING_PTR(q->source)[start - 1] != '\n') {
         return;
+    }
     const uint8_t *source = pm_string_source(&string->unescaped);
     size_t size = pm_string_length(&string->unescaped), offset = 0;
     int column = 0;
@@ -7781,8 +7864,9 @@ p3_dedent_text(struct parse3_data *q, pm_node_t *node, int width)
             column = (column / 8 + 1) * 8;
             offset++;
         }
-        else
+        else {
             break;
+        }
     }
     pm_string_init(&string->unescaped, source + offset, size - offset);
 }
@@ -7792,8 +7876,9 @@ p3_dedent_physical(const pm_node_t *raw, void *opaque)
 {
     struct p3_indent_width *state = opaque;
     pm_node_t *node = (pm_node_t *)raw;
-    if (node->type == PM_EMBEDDED_STATEMENTS_NODE || node->type == PM_EMBEDDED_VARIABLE_NODE)
+    if (node->type == PM_EMBEDDED_STATEMENTS_NODE || node->type == PM_EMBEDDED_VARIABLE_NODE) {
         return PM_VISIT_SKIP;
+    }
     if (node->type == PM_STRING_NODE) {
         p3_dedent_text(state->data, node, state->width);
         return PM_VISIT_SKIP;
@@ -7810,8 +7895,9 @@ heredoc_dedent_discard_empty_parts(struct parse3_data *q, pm_node_list_t *parts)
         if (part->type == PM_STRING_NODE &&
             !pm_string_length(&((pm_string_node_t *)part)->unescaped)) {
             pm_location_t raw = ((pm_string_node_t *)part)->content_loc;
-            if (!memchr(RSTRING_PTR(q->source) + raw.start, '\\', raw.length))
+            if (!memchr(RSTRING_PTR(q->source) + raw.start, '\\', raw.length)) {
                 continue;
+            }
         }
         parts->nodes[count++] = part;
     }
@@ -7824,8 +7910,9 @@ heredoc_dedent(struct parser_params *p, pm_node_t *string, int indent, const YYL
     struct parse3_data *q = p->prism;
     pm_location_t loc = *location;
     pm_node_t *root = string;
-    if (!root)
+    if (!root) {
         return string;
+    }
     pm_node_t marker = {0};
     marker.location = loc;
     pm_location_t opening = {0}, closing = {0};
@@ -7837,10 +7924,12 @@ heredoc_dedent(struct parser_params *p, pm_node_t *string, int indent, const YYL
         pm_visit_node(root, p3_dedent_physical, &state);
         if (root->type == PM_INTERPOLATED_STRING_NODE) {
             pm_node_list_t *parts = &((pm_interpolated_string_node_t *)root)->parts;
-            if (parts->size > 1)
+            if (parts->size > 1) {
                 root->flags |= PM_INTERPOLATED_STRING_NODE_FLAGS_DEDENTED;
-            else
+            }
+            else {
                 heredoc_dedent_discard_empty_parts(q, parts);
+            }
         }
     }
     return string;
@@ -7933,6 +8022,7 @@ set_number_literal(struct parser_params *p, enum yytokentype type, int suffix, i
 }
 
 #define dispatch_heredoc_end(p) parser_dispatch_heredoc_end(p, __LINE__)
+
 static void
 parser_dispatch_heredoc_end(struct parser_params *p, int line)
 {
@@ -9977,14 +10067,18 @@ parser_yylex(struct parser_params *p)
         ++p->lex.brace_nest;
         if (lambda_beginning_p())
             c = tLAMBEG;
-        else if (IS_lex_state(EXPR_LABELED))
+        else if (IS_lex_state(EXPR_LABELED)) {
             c = tLBRACE;      /* hash */
-        else if (IS_lex_state(EXPR_ARG_ANY | EXPR_END | EXPR_ENDFN))
+        }
+        else if (IS_lex_state(EXPR_ARG_ANY | EXPR_END | EXPR_ENDFN)) {
             c = '{';          /* block (primary) */
-        else if (IS_lex_state(EXPR_ENDARG))
+        }
+        else if (IS_lex_state(EXPR_ENDARG)) {
             c = tLBRACE_ARG;  /* block (expr) */
-        else
+        }
+        else {
             c = tLBRACE;      /* hash */
+        }
         if (c != tLBRACE) {
             p->command_start = TRUE;
             SET_LEX_STATE(EXPR_BEG);
@@ -10057,8 +10151,9 @@ yylex(YYSTYPE *lval, YYLTYPE *yylloc, struct parser_params *p)
 
     if (has_delayed_token(p))
         dispatch_delayed_token(p, t);
-    else if (t != END_OF_INPUT)
+    else if (t != END_OF_INPUT) {
         dispatch_scan_event(p, t);
+    }
     if (t == END_OF_INPUT) {
         token_flush(p);
         RUBY_SET_YYLLOC_OF_NONE(*p->yylloc);
@@ -10108,11 +10203,13 @@ block_append(struct parser_params *p, pm_node_t *statements, pm_node_t *statemen
     if (child) {
         if (n->body.size) {
             pm_node_type_t type = n->body.nodes[n->body.size - 1]->type;
-            if (type == PM_RETURN_NODE || type == PM_BREAK_NODE || type == PM_NEXT_NODE || type == PM_REDO_NODE || type == PM_RETRY_NODE)
+            if (type == PM_RETURN_NODE || type == PM_BREAK_NODE || type == PM_NEXT_NODE || type == PM_REDO_NODE || type == PM_RETRY_NODE) {
                 rb_warning0L(parse3_node_line(p, child), "statement not reached");
+            }
         }
-        if (!n->body.size && preceding_semicolon)
+        if (!n->body.size && preceding_semicolon) {
             n->base.flags |= PM_STATEMENTS_FLAGS_LEADING_SEMICOLON;
+        }
         struct parse3_statements *building = (struct parse3_statements *)n;
         pm_location_t tail = statement_location(child);
         /* Keep the empty head's location when it preceded the first statement. */
@@ -10158,10 +10255,12 @@ literal_concat(struct parser_params *p, pm_node_t *left, pm_node_t *right, const
         for (uint32_t i = 0; i < parts->size; i++)
             pm_node_list_append(q->arena, &n->parts, parts->nodes[i]);
     }
-    else if (left)
+    else if (left) {
         pm_node_list_append(q->arena, &n->parts, left);
-    if (right)
+    }
+    if (right) {
         pm_node_list_append(q->arena, &n->parts, right);
+    }
     pm_visit_child_nodes(&n->base, freeze_concatenated_string, NULL);
     return (pm_node_t *)n;
 }
@@ -10181,8 +10280,9 @@ call_bin_op(struct parser_params *p, pm_node_t *recv, ID id, pm_node_t *arg1,
     expr->name = p3_name(q, id);
     expr->arguments = p3_args(q, p3_from_node(arg1));
     expr->message_loc = *op_loc;
-    if (recv->type == PM_SELF_NODE)
+    if (recv->type == PM_SELF_NODE) {
         expr->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
+    }
     return (pm_node_t *)expr;
 }
 
@@ -10232,12 +10332,15 @@ static pm_node_t *
 method_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *block, const YYLTYPE *location)
 {
     pm_node_t *n = call;
-    if (n->type == PM_CALL_NODE)
+    if (n->type == PM_CALL_NODE) {
         ((pm_call_node_t *)n)->block = &block->base;
-    else if (n->type == PM_SUPER_NODE)
+    }
+    else if (n->type == PM_SUPER_NODE) {
         ((pm_super_node_t *)n)->block = &block->base;
-    else if (n->type == PM_FORWARDING_SUPER_NODE)
+    }
+    else if (n->type == PM_FORWARDING_SUPER_NODE) {
         ((pm_forwarding_super_node_t *)n)->block = block;
+    }
     n->location = p3_join(n->location, block->base.location);
     return call;
 }
@@ -10557,8 +10660,9 @@ parse3_fatal(struct parser_params *p, const char *fmt, ...)
     rb_str_resize(mesg, 0);
     append_bitstack_value(p, p->cmdarg_stack, mesg);
     compile_error(p, "cmdarg_stack: %"PRIsVALUE, mesg);
-    if (p->debug_output == rb_ractor_stdout())
+    if (p->debug_output == rb_ractor_stdout()) {
         p->debug_output = rb_ractor_stderr();
+    }
     p->debug = TRUE;
 }
 
@@ -10827,12 +10931,14 @@ void_expr(struct parser_params *p, pm_node_t *node)
     switch (node->type) {
       case PM_PARENTHESES_NODE: {
         pm_node_t *body = ((pm_parentheses_node_t *)node)->body;
-        if (!body || body->type != PM_STATEMENTS_NODE)
+        if (!body || body->type != PM_STATEMENTS_NODE) {
             return;
+        }
         pm_node_list_t *statements = &((pm_statements_node_t *)body)->body;
         /* A leading semicolon accounts for an empty statement in parse.y. */
-        if (statements->size != 1 || (body->flags & PM_STATEMENTS_FLAGS_LEADING_SEMICOLON))
+        if (statements->size != 1 || (body->flags & PM_STATEMENTS_FLAGS_LEADING_SEMICOLON)) {
             return;
+        }
         /* Inspect one level of parentheses without unwrapping a begin. */
         node = statements->nodes[0];
         break;
@@ -10844,8 +10950,9 @@ void_expr(struct parser_params *p, pm_node_t *node)
       }
       case PM_BEGIN_NODE: {
         pm_begin_node_t *begin = (pm_begin_node_t *)node;
-        if (!begin->rescue_clause && !begin->else_clause && !begin->ensure_clause)
+        if (!begin->rescue_clause && !begin->else_clause && !begin->ensure_clause) {
             void_expr(p, (pm_node_t *)begin->statements);
+        }
         return;
       }
       default:
@@ -11120,8 +11227,9 @@ negate_lit(struct parser_params *p, pm_node_t *node, const YYLTYPE *loc)
     }
     node->location = *loc;
     number->location = node->location;
-    if (node != number)
+    if (node != number) {
         number->location.length--;
+    }
     return node;
 }
 
@@ -11134,8 +11242,9 @@ new_args(struct parser_params *p, struct p3_sequence *pre, struct p3_sequence *o
     node->base.location = *location;
     node->requireds = p3_list(q, p3_from_sequence(pre));
     node->optionals = p3_list(q, p3_from_sequence(opt));
-    if (rest && node->keyword_rest && node->keyword_rest->type == PM_FORWARDING_PARAMETER_NODE)
+    if (rest && node->keyword_rest && node->keyword_rest->type == PM_FORWARDING_PARAMETER_NODE) {
         compile_error(p, "... after rest argument");
+    }
     node->rest = rest;
     node->posts = p3_list(q, p3_from_sequence(post));
     return node;
@@ -11169,8 +11278,9 @@ static bool
 parse3_literal_equal(struct parser_params *p, const pm_node_t *left, const pm_node_t *right)
 {
     if (left->type == PM_SOURCE_LINE_NODE || right->type == PM_SOURCE_LINE_NODE) {
-        if (left->type == PM_SOURCE_LINE_NODE && right->type == PM_SOURCE_LINE_NODE)
+        if (left->type == PM_SOURCE_LINE_NODE && right->type == PM_SOURCE_LINE_NODE) {
             return parse3_node_line(p, left) == parse3_node_line(p, right);
+        }
         const pm_node_t *literal = left->type == PM_SOURCE_LINE_NODE ? right : left;
         const pm_node_t *line = left->type == PM_SOURCE_LINE_NODE ? left : right;
         if (literal->type != PM_INTEGER_NODE) return false;
@@ -11181,8 +11291,10 @@ parse3_literal_equal(struct parser_params *p, const pm_node_t *left, const pm_no
                                      (right->type == PM_SOURCE_FILE_NODE || right->type == PM_STRING_NODE))) return false;
     const pm_string_t *a = parse3_literal_string(left), *b = parse3_literal_string(right);
     if (a && left->type == PM_REGULAR_EXPRESSION_NODE && left->flags != right->flags) return false;
-    if (a) return pm_string_length(a) == pm_string_length(b) &&
+    if (a) {
+        return pm_string_length(a) == pm_string_length(b) &&
         memcmp(pm_string_source(a), pm_string_source(b), pm_string_length(a)) == 0;
+    }
     switch (left->type) {
       case PM_INTEGER_NODE:
         return pm_integer_compare(&((const pm_integer_node_t *)left)->value, &((const pm_integer_node_t *)right)->value) == 0;
@@ -11232,8 +11344,9 @@ parse3_literal_value(struct parser_params *p, const pm_node_t *node)
         const pm_rational_node_t *rational = (const pm_rational_node_t *)node;
         return rb_rational_new(parse3_integer_value(&rational->numerator), parse3_integer_value(&rational->denominator));
     }
-    if (node->type == PM_IMAGINARY_NODE)
+    if (node->type == PM_IMAGINARY_NODE) {
         return rb_complex_new(INT2FIX(0), parse3_literal_value(p, ((const pm_imaginary_node_t *)node)->numeric));
+    }
     if (node->type == PM_FLOAT_NODE) return DBL2NUM(((const pm_float_node_t *)node)->value);
     if (node->type == PM_INTEGER_NODE) {
         VALUE text = rb_str_subseq(p->prism->source, node->location.start, node->location.length);
@@ -11388,9 +11501,10 @@ warn_duplicate_keys(struct parser_params *p, const pm_node_list_t *elements)
             if (st_lookup(p->warn_duplicate_keys_table, (st_data_t)key, &previous)) {
                 const struct parse3_literal_key *old = (const void *)previous;
                 /* Duplicates within a nested literal hash were already warned. */
-                if (old->group != i)
+                if (old->group != i) {
                     rb_warn2L(parse3_node_line(p, old->node), "key %+"PRIsWARN" is duplicated and overwritten on line %d",
                               parse3_literal_value(p, key->node), WARN_I(parse3_node_line(p, key->node)));
+                }
             }
             st_insert(p->warn_duplicate_keys_table, (st_data_t)key, (st_data_t)key);
         }
@@ -11409,9 +11523,10 @@ new_hash(struct parser_params *p, enum p3_hash_kind kind, struct p3_sequence *el
         pm_keyword_hash_node_t *n = NEW_PM_NODE(keyword_hash, KEYWORD_HASH, loc);
         n->elements = p3_list(q, p3_from_sequence(elements));
         warn_duplicate_keys(p, &n->elements);
-        if (n->elements.size)
+        if (n->elements.size) {
             n->base.location = p3_join(n->elements.nodes[0]->location,
                                        n->elements.nodes[n->elements.size - 1]->location);
+        }
         bool symbols = true;
         for (uint32_t i = 0; i < n->elements.size; i++) {
             pm_node_t *element = n->elements.nodes[i];
@@ -11421,8 +11536,9 @@ new_hash(struct parser_params *p, enum p3_hash_kind kind, struct p3_sequence *el
                 break;
             }
         }
-        if (symbols)
+        if (symbols) {
             n->base.flags |= PM_KEYWORD_HASH_NODE_FLAGS_SYMBOL_KEYS;
+        }
         return (pm_node_t *)n;
     }
     pm_hash_node_t *n = NEW_PM_NODE(hash, HASH, loc);
@@ -11536,8 +11652,9 @@ new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_nod
     struct parse3_data *q = p->prism;
     pm_location_t loc = *location;
     pm_node_t *target = lhs;
-    if (!target)
+    if (!target) {
         rb_raise(rb_eSyntaxError, "parse3.y: missing assignment target");
+    }
     bool conjunction = operator_value == tANDOP, disjunction = operator_value == tOROP;
     pm_location_t op_loc = *operator_location;
     pm_constant_id_t binary = p3_name(q, operator_value);
@@ -11747,8 +11864,9 @@ new_index_and_write(struct parser_params *p, pm_node_t *ary, pm_arguments_node_t
     struct parse3_data *q = p->prism;
     pm_index_and_write_node_t *n = NEW_PM_NODE(index_and_write, INDEX_AND_WRITE, *loc);
     n->receiver = ary;
-    if (ary && ary->type == PM_SELF_NODE)
+    if (ary && ary->type == PM_SELF_NODE) {
         n->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
+    }
     n->opening_loc = *opening_loc;
     n->closing_loc = *closing_loc;
     n->arguments = args;
@@ -11765,8 +11883,9 @@ new_index_or_write(struct parser_params *p, pm_node_t *ary, pm_arguments_node_t 
     struct parse3_data *q = p->prism;
     pm_index_or_write_node_t *n = NEW_PM_NODE(index_or_write, INDEX_OR_WRITE, *loc);
     n->receiver = ary;
-    if (ary && ary->type == PM_SELF_NODE)
+    if (ary && ary->type == PM_SELF_NODE) {
         n->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
+    }
     n->opening_loc = *opening_loc;
     n->closing_loc = *closing_loc;
     n->arguments = args;
@@ -11783,8 +11902,9 @@ new_index_operator_write(struct parser_params *p, pm_node_t *ary, pm_arguments_n
     struct parse3_data *q = p->prism;
     pm_index_operator_write_node_t *n = NEW_PM_NODE(index_operator_write, INDEX_OPERATOR_WRITE, *loc);
     n->receiver = ary;
-    if (ary && ary->type == PM_SELF_NODE)
+    if (ary && ary->type == PM_SELF_NODE) {
         n->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
+    }
     n->opening_loc = *opening_loc;
     n->closing_loc = *closing_loc;
     n->arguments = args;
@@ -11878,10 +11998,12 @@ new_attr_op_assign(struct parser_params *p, pm_node_t *lhs,
     struct parse3_data *q = p->prism;
     pm_constant_id_t read_name = p3_name(q, attr);
     pm_node_flags_t flags = 0;
-    if (lhs && lhs->type == PM_SELF_NODE)
+    if (lhs && lhs->type == PM_SELF_NODE) {
         flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
-    if (atype == idANDDOT)
+    }
+    if (atype == idANDDOT) {
         flags |= PM_CALL_NODE_FLAGS_SAFE_NAVIGATION;
+    }
     pm_constant_id_t binary = p3_name(q, op);
     const pm_constant_t *c = pm_parser_constant_at(q->parser, pm_constant_id_index(read_name));
     p3_value_t name = p3_text_new(q, (const char *)pm_constant_start(c), pm_constant_length(c));
@@ -11927,8 +12049,9 @@ new_bodystmt(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_value, 
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = *location;
-    if (!rescue_value && !ensure)
+    if (!rescue_value && !ensure) {
         return body;
+    }
     struct parse3_begin *begin = (struct parse3_begin *)p3_alloc(q, PM_BEGIN_NODE, sizeof(*begin), loc);
     pm_begin_node_t *n = &begin->node;
     if (ensure) {
@@ -12346,6 +12469,7 @@ dvar_curr(struct parser_params *p, ID id)
 }
 
 static void reg_fragment_enc_error(struct parser_params* p, rb_parser_string_t *str, int c);
+
 static void
 reg_fragment_enc_error(struct parser_params* p, rb_parser_string_t *str, int c)
 {
@@ -12783,6 +12907,7 @@ ripper_value(struct parser_params *p)
 
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
+
 static inline const char *p3_text_ptr(p3_value_t v) {
     return v.token->bytes;
 }
@@ -12831,8 +12956,9 @@ p3_token_append(struct parse3_data *q, struct p3_token *token)
         list->values = values;
         list->capacity = capacity;
     }
-    if (list->size && token->location.start < list->values[list->size - 1]->location.start)
+    if (list->size && token->location.start < list->values[list->size - 1]->location.start) {
         list->unordered = true;
+    }
     list->values[list->size++] = token;
 }
 
@@ -12845,10 +12971,12 @@ p3_token_start(const struct parse3_data *q, uint32_t offset)
     uint32_t left = 0, right = q->tokens.size;
     while (left < right) {
         uint32_t middle = left + (right - left) / 2;
-        if (q->tokens.values[middle]->location.start < offset)
+        if (q->tokens.values[middle]->location.start < offset) {
             left = middle + 1;
-        else
+        }
+        else {
             right = middle;
+        }
     }
     return left;
 }
@@ -13033,6 +13161,7 @@ p3_alloc(struct parse3_data *q, pm_node_type_t type, size_t size, pm_location_t 
     }
     return node;
 }
+
 #define P3_WRAP(node) p3_from_node((pm_node_t *)node)
 
 static pm_node_t *
@@ -13064,10 +13193,12 @@ p3_vloc(p3_value_t value)
 static pm_location_t
 p3_join(pm_location_t left, pm_location_t right)
 {
-    if (!left.length)
+    if (!left.length) {
         return right;
-    if (!right.length)
+    }
+    if (!right.length) {
         return left;
+    }
     uint32_t start = MIN(left.start, right.start);
     return (pm_location_t){start, MAX(left.start + left.length, right.start + right.length) - start};
 }
@@ -13087,12 +13218,14 @@ p3_name(struct parse3_data *q, ID id)
 static pm_constant_id_t
 p3_text_name(struct parse3_data *q, p3_value_t value)
 {
-    if (!p3_text_p(value))
+    if (!p3_text_p(value)) {
         return 0;
+    }
     size_t length = p3_text_size(value);
     if (length == 2 && p3_text_ptr(value)[1] == '@' &&
-        (p3_text_ptr(value)[0] == '!' || p3_text_ptr(value)[0] == '~'))
+        (p3_text_ptr(value)[0] == '!' || p3_text_ptr(value)[0] == '~')) {
         length--;
+    }
     return pm_parser_constant_insert(q->parser, (const uint8_t *)p3_text_ptr(value), length);
 }
 
@@ -13118,8 +13251,9 @@ p3_list(struct parse3_data *q, p3_value_t value)
     }
     else {
         pm_node_t *node = p3_node(value);
-        if (node)
+        if (node) {
             pm_node_list_append(q->arena, &list, node);
+        }
     }
     return list;
 }
@@ -13147,8 +13281,9 @@ static pm_arguments_node_t *
 p3_args(struct parse3_data *q, p3_value_t value)
 {
     pm_node_list_t args = p3_list(q, value);
-    if (!args.size)
+    if (!args.size) {
         return NULL;
+    }
     pm_arguments_node_t *node =
         NEW_PM_NODE(arguments, ARGUMENTS, p3_join(args.nodes[0]->location, args.nodes[args.size - 1]->location));
     node->arguments = args;
@@ -13342,8 +13477,9 @@ p3_target_elements(struct parse3_data *q, p3_value_t value, pm_node_list_t *list
     }
     else {
         pm_node_t *node = p3_node(value);
-        if (node)
+        if (node) {
             pm_node_list_append(q->arena, list, node);
+        }
     }
 }
 
@@ -13359,11 +13495,13 @@ p3_multi_target(struct parse3_data *q, p3_value_t values, pm_location_t loc)
             n->rest = list.nodes[i];
             rest = true;
         }
-        else
+        else {
             pm_node_list_append(q->arena, rest ? &n->rights : &n->lefts, list.nodes[i]);
+        }
     }
-    if (!n->rest && p3_sequence_p(values) && values.sequence->trailing_comma.length)
+    if (!n->rest && p3_sequence_p(values) && values.sequence->trailing_comma.length) {
         n->rest = (pm_node_t *)NEW_PM_NODE(implicit_rest, IMPLICIT_REST, values.sequence->trailing_comma);
+    }
 
     return &n->base;
 }
@@ -13448,8 +13586,9 @@ p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location
         n->message_loc = p3_join(n->opening_loc, n->closing_loc);
         n->equal_loc = op;
         n->arguments = t->arguments;
-        if (!n->arguments)
+        if (!n->arguments) {
             n->arguments = NEW_PM_NODE(arguments, ARGUMENTS, value->location);
+        }
         pm_node_list_append(q->arena, &n->arguments->arguments, value);
         n->base.flags |= PM_CALL_NODE_FLAGS_ATTRIBUTE_WRITE;
         return &n->base;
@@ -13462,6 +13601,7 @@ p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location
 }
 
 static void p3_delimiters(struct parse3_data *q, p3_value_t value, pm_location_t *opening, pm_location_t *closing);
+
 static pm_call_node_t *
 p3_call(struct parse3_data *q, pm_node_t *receiver, ID name, p3_value_t args, pm_location_t loc)
 {
@@ -13474,20 +13614,23 @@ p3_call(struct parse3_data *q, pm_node_t *receiver, ID name, p3_value_t args, pm
         pm_node_list_t *list = &n->arguments->arguments;
         if (list->nodes[list->size - 1]->type == PM_BLOCK_ARGUMENT_NODE) {
             n->block = list->nodes[--list->size];
-            if (!list->size)
+            if (!list->size) {
                 n->arguments = NULL;
+            }
         }
     }
-    if (!receiver || receiver->type == PM_SELF_NODE)
+    if (!receiver || receiver->type == PM_SELF_NODE) {
         n->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
+    }
     return n;
 }
 
 static pm_node_t *
 p3_expression(struct parse3_data *q, p3_value_t value)
 {
-    if (!p3_sequence_p(value))
+    if (!p3_sequence_p(value)) {
         return p3_node(value);
+    }
     pm_array_node_t *n = NEW_PM_NODE(array, ARRAY, p3_vloc(value));
     n->elements = p3_list(q, value);
     return &n->base;
@@ -13497,10 +13640,12 @@ static pm_node_t *
 p3_as_node(struct parser_params *p, p3_value_t value)
 {
     pm_node_t *n = p3_node(value);
-    if (n)
+    if (n) {
         return n;
-    if (p3_sequence_p(value))
+    }
+    if (p3_sequence_p(value)) {
         return p3_expression(p->prism, value);
+    }
     return NULL;
 }
 
@@ -13518,14 +13663,16 @@ p3_string_bounds(struct parse3_data *q, pm_node_t *node, pm_location_t *opening,
                      kind == tWORDS_BEG || kind == tQWORDS_BEG || kind == tSYMBOLS_BEG ||
                      kind == tQSYMBOLS_BEG;
         if (!depth) {
-            if (!begin || t.start < loc.start || t.start > loc.start + loc.length)
+            if (!begin || t.start < loc.start || t.start > loc.start + loc.length) {
                 continue;
+            }
             *opening = t;
             depth = 1;
             continue;
         }
-        if (begin)
+        if (begin) {
             depth++;
+        }
         else if (kind == tSTRING_END || kind == tREGEXP_END || kind == tHEREDOC_END || kind == tLABEL_END) {
             if (!--depth) {
                 *closing = t;
@@ -13541,14 +13688,16 @@ p3_label(struct parse3_data *q, pm_node_t *node, pm_location_t full)
 {
     pm_symbol_node_t *symbol;
     if (!node) rb_raise(rb_eSyntaxError, "parse3.y: invalid label");
-    if (node->type == PM_SYMBOL_NODE || node->type == PM_INTERPOLATED_SYMBOL_NODE)
+    if (node->type == PM_SYMBOL_NODE || node->type == PM_INTERPOLATED_SYMBOL_NODE) {
         return node;
+    }
     if (node->type == PM_STRING_NODE) {
         node->type = PM_SYMBOL_NODE;
         return node;
     }
-    if (node->type != PM_INTERPOLATED_STRING_NODE)
+    if (node->type != PM_INTERPOLATED_STRING_NODE) {
         rb_raise(rb_eSyntaxError, "parse3.y: invalid quoted label");
+    }
     pm_interpolated_string_node_t *parts = (pm_interpolated_string_node_t *)node;
     pm_location_t opening = {0}, closing = {0};
     uint32_t first = node->location.start;
@@ -13556,10 +13705,12 @@ p3_label(struct parse3_data *q, pm_node_t *node, pm_location_t full)
         p3_value_t token = p3_token_at(q, i);
         pm_location_t loc = p3_vloc(token);
         int kind = token.token->kind;
-        if (loc.start < full.start || loc.start + loc.length > full.start + full.length)
+        if (loc.start < full.start || loc.start + loc.length > full.start + full.length) {
             continue;
-        if (kind == tSTRING_BEG && loc.start <= first)
+        }
+        if (kind == tSTRING_BEG && loc.start <= first) {
             opening = loc;
+        }
         if (kind == tLABEL_END && loc.start >= first) {
             closing = loc;
             break;
@@ -13594,9 +13745,10 @@ p3_label(struct parse3_data *q, pm_node_t *node, pm_location_t full)
     symbol = NEW_PM_NODE(symbol, SYMBOL, parts->base.location);
     symbol->opening_loc = opening;
     symbol->closing_loc = closing;
-    if (parts->parts.size)
+    if (parts->parts.size) {
         symbol->content_loc =
             (pm_location_t){opening.start + opening.length, closing.start - opening.start - opening.length};
+    }
     pm_string_init(&symbol->unescaped, bytes, length);
     return &symbol->base;
 }
@@ -13605,10 +13757,12 @@ static void
 p3_literal_string_flags(struct parser_params *p, pm_node_t *node)
 {
     node->flags &= ~(PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN | PM_STRING_FLAGS_MUTABLE);
-    if (p->frozen_string_literal == 1)
+    if (p->frozen_string_literal == 1) {
         node->flags |= PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN;
-    else if (p->frozen_string_literal == 0)
+    }
+    else if (p->frozen_string_literal == 0) {
         node->flags |= PM_STRING_FLAGS_MUTABLE;
+    }
 }
 
 static void
@@ -13617,8 +13771,9 @@ p3_escaped_encoding(struct parser_params *p, pm_node_t *node, const uint8_t *sou
     if (p->lex.strterm) {
         int func = strterm_is_heredoc(p->lex.strterm) ? p->lex.strterm->u.heredoc.func
                                                       : p->lex.strterm->u.literal.func;
-        if (!(func & STR_FUNC_EXPAND))
+        if (!(func & STR_FUNC_EXPAND)) {
             return;
+        }
     }
     bool forced = false, unicode = false;
     for (size_t i = 0; i + 1 < length; i++)
@@ -13627,32 +13782,40 @@ p3_escaped_encoding(struct parser_params *p, pm_node_t *node, const uint8_t *sou
             if (next == 'u') {
                 size_t cursor = i + 1;
                 bool braces = cursor < length && source[cursor] == '{';
-                if (braces)
+                if (braces) {
                     cursor++;
+                }
                 do {
                     unsigned value = 0;
                     size_t digits = 0;
                     while (cursor < length && (braces || digits < 4)) {
                         uint8_t c = source[cursor];
                         unsigned n;
-                        if (c >= '0' && c <= '9')
+                        if (c >= '0' && c <= '9') {
                             n = c - '0';
-                        else if (c >= 'a' && c <= 'f')
+                        }
+                        else if (c >= 'a' && c <= 'f') {
                             n = c - 'a' + 10;
-                        else if (c >= 'A' && c <= 'F')
+                        }
+                        else if (c >= 'A' && c <= 'F') {
                             n = c - 'A' + 10;
-                        else
+                        }
+                        else {
                             break;
+                        }
                         value = value * 16 + n;
                         cursor++;
                         digits++;
                     }
-                    if (!digits)
+                    if (!digits) {
                         break;
-                    if (value > 127)
+                    }
+                    if (value > 127) {
                         unicode = true;
-                    if (!braces)
+                    }
+                    if (!braces) {
                         break;
+                    }
                     while (cursor < length && (source[cursor] == ' ' || source[cursor] == '\t'))
                         cursor++;
                 } while (cursor < length && source[cursor] != '}');
@@ -13663,36 +13826,45 @@ p3_escaped_encoding(struct parser_params *p, pm_node_t *node, const uint8_t *sou
                 while (i + 1 < length && digits < 2) {
                     uint8_t c = source[i + 1];
                     unsigned n;
-                    if (c >= '0' && c <= '9')
+                    if (c >= '0' && c <= '9') {
                         n = c - '0';
-                    else if (c >= 'a' && c <= 'f')
+                    }
+                    else if (c >= 'a' && c <= 'f') {
                         n = c - 'a' + 10;
-                    else if (c >= 'A' && c <= 'F')
+                    }
+                    else if (c >= 'A' && c <= 'F') {
                         n = c - 'A' + 10;
-                    else
+                    }
+                    else {
                         break;
+                    }
                     value = value * 16 + n;
                     i++;
                     digits++;
                 }
-                if (value > 127)
+                if (value > 127) {
                     forced = true;
+                }
             }
             else if (next >= '0' && next <= '7') {
                 unsigned value = next - '0';
                 for (unsigned digits = 1;
                      i + 1 < length && digits < 3 && source[i + 1] >= '0' && source[i + 1] <= '7'; digits++)
                     value = value * 8 + source[++i] - '0';
-                if ((value & 255) > 127)
+                if ((value & 255) > 127) {
                     forced = true;
+                }
             }
-            else if (next == 'M')
+            else if (next == 'M') {
                 forced = true;
+            }
         }
-    if (unicode || (forced && p->enc == rb_utf8_encoding()))
+    if (unicode || (forced && p->enc == rb_utf8_encoding())) {
         node->flags |= PM_STRING_FLAGS_FORCED_UTF8_ENCODING;
-    else if (forced && p->enc == rb_usascii_encoding())
+    }
+    else if (forced && p->enc == rb_usascii_encoding()) {
         node->flags |= PM_STRING_FLAGS_FORCED_BINARY_ENCODING;
+    }
 }
 
 static void
@@ -13716,15 +13888,18 @@ parse3_string_boundary(struct parser_params *p, bool before)
 {
     struct parse3_data *q = p->prism;
     if (!q || q->string_segment_start == UINT32_MAX ||
-        (!q->string_lexing && !(p->lex.strterm && strterm_is_heredoc(p->lex.strterm))))
+        (!q->string_lexing && !(p->lex.strterm && strterm_is_heredoc(p->lex.strterm)))) {
         return;
+    }
     if (before) {
         uint32_t end = cursor_offset(p, p->lex.pend);
-        if (end >= q->string_segment_start)
+        if (end >= q->string_segment_start) {
             p3_segment_append(q, q->string_segment_start, end, (uint32_t)p->tokidx);
+        }
     }
-    else
+    else {
         q->string_segment_start = p->lex.line_offset;
+    }
 }
 
 static void
@@ -13761,8 +13936,9 @@ p3_quoted_heredoc_parts(struct parser_params *p, pm_string_node_t *string)
         raw = next;
         offset += count;
     }
-    if (offset != size || parts->parts.size < 2)
+    if (offset != size || parts->parts.size < 2) {
         return P3_WRAP(string);
+    }
     return P3_WRAP(parts);
 }
 
@@ -13775,24 +13951,28 @@ p3_string_segments(struct parser_params *p, pm_string_node_t *string)
         if (q->string_squiggly && p->lex.strterm) {
             int func = strterm_is_heredoc(p->lex.strterm) ? p->lex.strterm->u.heredoc.func
                                                           : p->lex.strterm->u.literal.func;
-            if (!(func & STR_FUNC_EXPAND))
+            if (!(func & STR_FUNC_EXPAND)) {
                 return p3_quoted_heredoc_parts(p, string);
+            }
         }
         return P3_WRAP(string);
     }
     uint32_t cooked_length = (uint32_t)pm_string_length(&string->unescaped);
     uint32_t previous_end = q->string_segments.values[count - 1].cooked_end;
     uint32_t final = cursor_offset(p, p->lex.pcur);
-    if (final >= q->string_segment_start && (previous_end < cooked_length || q->string_segment_start < final))
+    if (final >= q->string_segment_start && (previous_end < cooked_length || q->string_segment_start < final)) {
         p3_segment_append(q, q->string_segment_start, final, cooked_length);
+    }
     count = q->string_segments.size;
     bool split = q->string_squiggly && count > 1;
     for (long i = 1; i < count; i++)
         if (q->string_segments.values[i - 1].end !=
-            q->string_segments.values[i].start)
+            q->string_segments.values[i].start) {
             split = true;
-    if (!split)
+        }
+    if (!split) {
         return P3_WRAP(string);
+    }
     pm_interpolated_string_node_t *parts =
         NEW_PM_NODE(interpolated_string, INTERPOLATED_STRING, string->base.location);
     uint32_t offset = 0;
@@ -13800,22 +13980,26 @@ p3_string_segments(struct parser_params *p, pm_string_node_t *string)
         struct p3_string_segment segment = q->string_segments.values[i];
         uint32_t start = segment.start, end = segment.end,
                  cooked_end = segment.cooked_end;
-        if (cooked_end > cooked_length || cooked_end < offset || end < start)
+        if (cooked_end > cooked_length || cooked_end < offset || end < start) {
             continue;
+        }
         if (!q->string_squiggly && i + 1 < count &&
             end != q->string_segments.values[i + 1].start && end > start &&
             RSTRING_PTR(q->source)[end - 1] == '\n') {
             uint32_t newline = end - 1;
-            if (newline > start && RSTRING_PTR(q->source)[newline - 1] == '\r')
+            if (newline > start && RSTRING_PTR(q->source)[newline - 1] == '\r') {
                 newline--;
+            }
             uint32_t slash = newline;
             while (slash > start && RSTRING_PTR(q->source)[slash - 1] == '\\')
                 slash--;
-            if ((newline - slash) % 2)
+            if ((newline - slash) % 2) {
                 end = newline;
+            }
         }
-        if (end == start && cooked_end == offset)
+        if (end == start && cooked_end == offset) {
             continue;
+        }
         pm_string_node_t *part = NEW_PM_NODE(string, STRING, ((pm_location_t){start, end - start}));
         part->content_loc = part->base.location;
         pm_string_init(&part->unescaped, pm_string_source(&string->unescaped) + offset, cooked_end - offset);
@@ -13824,8 +14008,9 @@ p3_string_segments(struct parser_params *p, pm_string_node_t *string)
         pm_node_list_append(q->arena, &parts->parts, &part->base);
         offset = cooked_end;
     }
-    if (offset != cooked_length || parts->parts.size < 2)
+    if (offset != cooked_length || parts->parts.size < 2) {
         return P3_WRAP(string);
+    }
     parts->base.location =
         p3_join(parts->parts.nodes[0]->location, parts->parts.nodes[parts->parts.size - 1]->location);
     return P3_WRAP(parts);
@@ -13852,15 +14037,18 @@ parse3_string(struct parser_params *p, rb_parser_string_t *string)
     pm_string_node_t *n = NEW_PM_NODE(string, STRING, loc);
     n->content_loc = loc;
     p3_literal_string_flags(p, &n->base);
-    if (loc.start + loc.length <= (uint32_t)RSTRING_LEN(q->source))
+    if (loc.start + loc.length <= (uint32_t)RSTRING_LEN(q->source)) {
         p3_escaped_encoding(p, &n->base, (const uint8_t *)RSTRING_PTR(q->source) + loc.start, loc.length);
+    }
     const uint8_t *copy = pm_arena_memdup(q->arena, string->ptr, string->len, 1);
     pm_string_init(&n->unescaped, copy, string->len);
     if (string->enc != p->enc) {
-        if (string->enc == rb_utf8_encoding())
+        if (string->enc == rb_utf8_encoding()) {
             n->base.flags |= PM_STRING_FLAGS_FORCED_UTF8_ENCODING;
-        else if (string->enc == rb_ascii8bit_encoding())
+        }
+        else if (string->enc == rb_ascii8bit_encoding()) {
             n->base.flags |= PM_STRING_FLAGS_FORCED_BINARY_ENCODING;
+        }
     }
     return p3_string_segments(p, n);
 }
@@ -13874,10 +14062,12 @@ new_number_literal(struct parser_params *p, enum yytokentype type, int base, int
     const char *source = delayed ? delayed->ptr : p->lex.ptok;
     size_t length = delayed ? delayed->len : p->lex.pcur - p->lex.ptok;
     const uint8_t *start = (const uint8_t *)source, *end = start + length;
-    if (type == tIMAGINARY)
+    if (type == tIMAGINARY) {
         end--;
-    if (numeric_type == rational_literal)
+    }
+    if (numeric_type == rational_literal) {
         end--;
+    }
 
     pm_integer_base_t integer_base = PM_INTEGER_BASE_DECIMAL;
     pm_node_flags_t flags = PM_INTEGER_BASE_FLAGS_DECIMAL;
@@ -13922,8 +14112,9 @@ new_number_literal(struct parser_params *p, enum yytokentype type, int base, int
       case rational_literal: {
         pm_rational_node_t *n = NEW_PM_NODE(rational, RATIONAL, loc);
         n->base.flags |= flags;
-        if (seen_point)
+        if (seen_point) {
             pm_integer_parse_rational(q->arena, &n->numerator, &n->denominator, start, end);
+        }
         else {
             pm_integer_parse(q->arena, &n->numerator, integer_base, start, end);
             n->denominator = pm_integer_uint64(1);
@@ -13977,8 +14168,9 @@ parse3_scan(struct parser_params *p, int kind, p3_value_t raw)
       case tSTRING_CONTENT:
       case tCHAR: {
         pm_node_t *existing = p3_node(p->prism->literal);
-        if (existing && existing->type == PM_INTERPOLATED_STRING_NODE)
+        if (existing && existing->type == PM_INTERPOLATED_STRING_NODE) {
             return p->prism->literal;
+        }
         if (existing && existing->type == PM_STRING_NODE) {
             existing->location = loc;
             p3_escaped_encoding(p, existing, (const uint8_t *)p3_text_ptr(raw), p3_text_size(raw));
@@ -14033,6 +14225,7 @@ struct p3_scope {
     pm_constant_id_list_t *locals;
     bool in_parameter_default;
 };
+
 static pm_constant_id_list_t *
 p3_scope_locals(pm_node_t *node)
 {
@@ -14055,11 +14248,13 @@ p3_scope_locals(pm_node_t *node)
         return NULL;
     }
 }
+
 static void
 p3_visit_optional(const pm_node_t *node, pm_visit_callback_t visitor, void *data)
 {
-    if (node)
+    if (node) {
         pm_visit_node(node, visitor, data);
+    }
 }
 
 /* Receivers and superclass expressions run in the enclosing lexical scope. */
@@ -14112,8 +14307,9 @@ static bool
 p3_has_local(pm_constant_id_list_t *locals, pm_constant_id_t name)
 {
     for (uint32_t i = 0; i < locals->size; i++)
-        if (locals->ids[i] == name)
+        if (locals->ids[i] == name) {
             return true;
+        }
     return false;
 }
 
@@ -14262,8 +14458,9 @@ cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool top)
         break;
       case PM_BEGIN_NODE: {
         pm_begin_node_t *begin = (pm_begin_node_t *)node;
-        if (!begin->rescue_clause && !begin->else_clause && !begin->ensure_clause)
+        if (!begin->rescue_clause && !begin->else_clause && !begin->ensure_clause) {
             cond0(p, (pm_node_t *)begin->statements, type, top);
+        }
         break;
       }
 
@@ -14286,8 +14483,9 @@ cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool top)
       case PM_STATEMENTS_NODE: {
         pm_statements_node_t *statements = (pm_statements_node_t *)node;
         pm_node_list_t *body = &statements->body;
-        if (body->size)
+        if (body->size) {
             cond0(p, body->nodes[body->size - 1], type, top && pm_statements_node_single_expression_p(statements));
+        }
         break;
       }
 
@@ -14395,8 +14593,9 @@ p3_regexp(struct parser_params *p, pm_node_t *node, bool captures)
 #ifdef RIPPER
     if (node->type == PM_INTERPOLATED_REGULAR_EXPRESSION_NODE) return NULL;
 #endif
-    if (node->type == PM_INTERPOLATED_REGULAR_EXPRESSION_NODE)
+    if (node->type == PM_INTERPOLATED_REGULAR_EXPRESSION_NODE) {
         pm_regexp_parse_interpolated(q->parser, (pm_interpolated_regular_expression_node_t *)node);
+    }
     else {
         pm_regular_expression_node_t *regexp = (pm_regular_expression_node_t *)node;
         pm_regexp_offsets_t offsets = {0};
@@ -14467,8 +14666,9 @@ p3_match_write(struct parser_params *p, pm_call_node_t *call, const pm_regexp_ma
         name.token->encoding = p->enc;
         id = p3_text_intern(name);
         if (!rb_is_local_id(id) ||
-            (rb_reserved_word(p3_text_ptr(name), (unsigned int)p3_text_size(name)) && !lvar_defined(p, id)))
+            (rb_reserved_word(p3_text_ptr(name), (unsigned int)p3_text_size(name)) && !lvar_defined(p, id))) {
             continue;
+        }
         duplicate = false;
         for (size_t j = 0; j < i; j++) {
             const pm_regexp_capture_t *previous = &match->captures[j];
@@ -14477,11 +14677,13 @@ p3_match_write(struct parser_params *p, pm_call_node_t *call, const pm_regexp_ma
                 break;
             }
         }
-        if (duplicate)
+        if (duplicate) {
             continue;
+        }
         pm_node_t *target = assignable(p, id, &capture->location);
-        if (target->type == PM_LOCAL_VARIABLE_TARGET_NODE)
+        if (target->type == PM_LOCAL_VARIABLE_TARGET_NODE) {
             pm_node_list_append(q->arena, &node->targets, target);
+        }
     }
     return node->targets.size ? &node->base : &call->base;
 }
@@ -14491,39 +14693,48 @@ static pm_node_t *value_expr_check(struct parser_params *p, pm_node_t *node, pm_
 static void
 mark_lvar_used(struct parser_params *p, pm_constant_id_t name)
 {
-    if (!p || !p->lvtbl->used)
+    if (!p || !p->lvtbl->used) {
         return;
+    }
     const pm_constant_t *constant = pm_parser_constant_at(p->prism->parser, pm_constant_id_index(name));
     ID id = rb_check_id_cstr((const char *)pm_constant_start(constant), pm_constant_length(constant), p->enc);
-    if (!id)
+    if (!id) {
         return;
+    }
 
     ID *used = NULL;
-    if (!dyna_in_block(p) || !dvar_defined_ref(p, id, &used, NULL))
+    if (!dyna_in_block(p) || !dvar_defined_ref(p, id, &used, NULL)) {
         local_id_ref(p, id, &used);
+    }
     if (used) *used |= LVAR_USED;
 }
 
 static pm_node_t *
 value_expr_check_body(struct parser_params *p, pm_begin_node_t *node, pm_node_t *void_node)
 {
-    if (!node->rescue_clause)
+    if (!node->rescue_clause) {
         return value_expr_check(p, (pm_node_t *)node->statements, void_node);
+    }
 
     pm_node_t *head = value_expr_check(p, (pm_node_t *)node->statements, NULL);
-    if (!head && !node->else_clause)
+    if (!head && !node->else_clause) {
         return NULL;
-    if (!void_node)
+    }
+    if (!void_node) {
         void_node = head;
+    }
     for (pm_rescue_node_t *clause = node->rescue_clause; clause; clause = clause->subsequent) {
         pm_node_t *vn = value_expr_check(p, (pm_node_t *)clause->statements, NULL);
-        if (!vn)
+        if (!vn) {
             return NULL;
-        if (!void_node)
+        }
+        if (!void_node) {
             void_node = vn;
+        }
     }
-    if (node->else_clause)
+    if (node->else_clause) {
         return value_expr_check(p, (pm_node_t *)node->else_clause, void_node);
+    }
     return void_node;
 }
 
@@ -14531,14 +14742,16 @@ value_expr_check_body(struct parser_params *p, pm_begin_node_t *node, pm_node_t 
 static pm_node_t *
 value_expr_check(struct parser_params *p, pm_node_t *node, pm_node_t *void_node)
 {
-    if (!node)
+    if (!node) {
         return NULL;
+    }
     switch (node->type) {
       case PM_BEGIN_NODE: {
         pm_begin_node_t *n = (pm_begin_node_t *)node;
         if (n->ensure_clause) {
-            if (value_expr_check_body(p, n, NULL))
+            if (value_expr_check_body(p, n, NULL)) {
                 return void_node ? void_node : &n->ensure_clause->base;
+            }
             return value_expr_check(p, (pm_node_t *)n->ensure_clause->statements, void_node);
         }
         return value_expr_check_body(p, n, void_node);
@@ -14547,8 +14760,9 @@ value_expr_check(struct parser_params *p, pm_node_t *node, pm_node_t *void_node)
         /* void only if both children are void */
         pm_rescue_modifier_node_t *rescue = (pm_rescue_modifier_node_t *)node;
         pm_node_t *invalid = value_expr_check(p, rescue->expression, NULL);
-        if (!invalid || !value_expr_check(p, rescue->rescue_expression, NULL))
+        if (!invalid || !value_expr_check(p, rescue->rescue_expression, NULL)) {
             return NULL;
+        }
         return void_node ? void_node : invalid;
       }
       case PM_RETURN_NODE:
@@ -14567,17 +14781,20 @@ value_expr_check(struct parser_params *p, pm_node_t *node, pm_node_t *void_node)
                                                    ? ((pm_when_node_t *)condition)->statements
                                                    : ((pm_in_node_t *)condition)->statements;
             pm_node_t *vn = value_expr_check(p, (pm_node_t *)statements, NULL);
-            if (!vn)
+            if (!vn) {
                 return NULL;
-            if (!void_node)
+            }
+            if (!void_node) {
                 void_node = vn;
+            }
         }
         return value_expr_check(p, (pm_node_t *)n->else_clause, void_node);
       }
       case PM_STATEMENTS_NODE: {
         pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
-        if (!body->size)
+        if (!body->size) {
             return NULL;
+        }
         for (uint32_t i = 0; i + 1 < body->size; i++) {
             pm_node_t *vn = value_expr_check(p, body->nodes[i], NULL);
             if (vn) return vn;
@@ -14590,20 +14807,24 @@ value_expr_check(struct parser_params *p, pm_node_t *node, pm_node_t *void_node)
         return value_expr_check(p, (pm_node_t *)((pm_else_node_t *)node)->statements, void_node);
       case PM_IF_NODE: {
         pm_if_node_t *n = (pm_if_node_t *)node;
-        if (!n->subsequent)
+        if (!n->subsequent) {
             return NULL;
+        }
         pm_node_t *left = value_expr_check(p, (pm_node_t *)n->statements, NULL);
-        if (!left)
+        if (!left) {
             return NULL;
+        }
         return value_expr_check(p, n->subsequent, void_node ? void_node : left);
       }
       case PM_UNLESS_NODE: {
         pm_unless_node_t *n = (pm_unless_node_t *)node;
-        if (!n->else_clause)
+        if (!n->else_clause) {
             return NULL;
+        }
         pm_node_t *left = value_expr_check(p, (pm_node_t *)n->statements, NULL);
-        if (!left)
+        if (!left) {
             return NULL;
+        }
         return value_expr_check(p, (pm_node_t *)n->else_clause, void_node ? void_node : left);
       }
       case PM_LOCAL_VARIABLE_WRITE_NODE:
@@ -14649,8 +14870,9 @@ new_lambda_body(struct parser_params *p, pm_node_t *body, const YYLTYPE *opening
     pm_location_t opening = *opening_loc, closing = *closing_loc;
     pm_lambda_node_t *n = NEW_PM_NODE(lambda, LAMBDA, p3_join(opening, closing));
     n->body = body;
-    if (body->type == PM_STATEMENTS_NODE && !((pm_statements_node_t *)body)->body.size)
+    if (body->type == PM_STATEMENTS_NODE && !((pm_statements_node_t *)body)->body.size) {
         n->body = NULL;
+    }
     n->opening_loc = opening;
     n->closing_loc = closing;
     set_body_end(n->body, n->base.location, closing);
@@ -14678,14 +14900,17 @@ p3_delimiters(struct parse3_data *q, p3_value_t value, pm_location_t *opening, p
 static pm_node_t *
 p3_take_block(pm_arguments_node_t **arguments)
 {
-    if (!*arguments || !(*arguments)->arguments.size)
+    if (!*arguments || !(*arguments)->arguments.size) {
         return NULL;
+    }
     pm_node_list_t *list = &(*arguments)->arguments;
     pm_node_t *last = list->nodes[list->size - 1];
-    if (last->type != PM_BLOCK_ARGUMENT_NODE)
+    if (last->type != PM_BLOCK_ARGUMENT_NODE) {
         return NULL;
-    if (!--list->size)
+    }
+    if (!--list->size) {
         *arguments = NULL;
+    }
     return last;
 }
 
@@ -14693,25 +14918,29 @@ static void
 p3_call_arguments(struct parse3_data *q, pm_call_node_t *call)
 {
     pm_arguments_node_t *arguments = call->arguments;
-    if (!arguments || !arguments->arguments.size)
+    if (!arguments || !arguments->arguments.size) {
         return;
+    }
     pm_node_list_t *list = &arguments->arguments;
     pm_node_t *last = list->nodes[list->size - 1];
     if (last->type == PM_BLOCK_ARGUMENT_NODE) {
         call->block = last;
-        if (--list->size == 0)
+        if (--list->size == 0) {
             call->arguments = NULL;
-        else
+        }
+        else {
             arguments->base.location =
                 p3_join(list->nodes[0]->location, list->nodes[list->size - 1]->location);
+        }
     }
 }
 
 static void
 p3_conditional_end(pm_node_t *node, pm_location_t end)
 {
-    if (!end.length)
+    if (!end.length) {
         return;
+    }
     while (node) {
         if (node->type == PM_IF_NODE) {
             pm_if_node_t *branch = (pm_if_node_t *)node;
@@ -14725,8 +14954,9 @@ p3_conditional_end(pm_node_t *node, pm_location_t end)
             branch->base.location = p3_join(branch->else_keyword_loc, end);
             break;
         }
-        else
+        else {
             break;
+        }
     }
 }
 
@@ -14759,8 +14989,9 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         size_t length = pm_string_length(&symbol->unescaped);
         rb_encoding *encoding = node->flags & PM_SYMBOL_FLAGS_FORCED_UTF8_ENCODING ? rb_utf8_encoding() :
             node->flags & PM_SYMBOL_FLAGS_FORCED_BINARY_ENCODING ? rb_ascii8bit_encoding() : q->ruby_parser->enc;
-        if (rb_enc_str_coderange(rb_enc_str_new((const char *)bytes, length, encoding)) == ENC_CODERANGE_BROKEN)
+        if (rb_enc_str_coderange(rb_enc_str_new((const char *)bytes, length, encoding)) == ENC_CODERANGE_BROKEN) {
             parse3_error_at(q->ruby_parser, node->location, "invalid symbol in encoding");
+        }
         bool ascii = true;
         for (size_t i = 0; i < length; i++) {
             if (bytes[i] >= 0x80) { ascii = false; break; }
@@ -14770,10 +15001,12 @@ p3_finalize(const pm_node_t *raw, void *opaque)
             uint32_t opening_end = symbol->opening_loc.start + symbol->opening_loc.length;
             pm_location_t closing = symbol->closing_loc;
             const char *source = RSTRING_PTR(q->source);
-            if (closing.length == 2 && source[closing.start + 1] == ':')
+            if (closing.length == 2 && source[closing.start + 1] == ':') {
                 empty_dynamic = opening_end == closing.start;
-            else
+            }
+            else {
                 empty_dynamic = source[opening_end - 1] == '"';
+            }
         }
         if (ascii && !empty_dynamic) {
             node->flags &= ~(PM_SYMBOL_FLAGS_FORCED_UTF8_ENCODING | PM_SYMBOL_FLAGS_FORCED_BINARY_ENCODING);
@@ -14783,8 +15016,9 @@ p3_finalize(const pm_node_t *raw, void *opaque)
       }
       case PM_ASSOC_NODE: {
         pm_node_t *key = ((pm_assoc_node_t *)node)->key;
-        if (key && key->type == PM_STRING_NODE)
+        if (key && key->type == PM_STRING_NODE) {
             key->flags = (key->flags | PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN);
+        }
         break;
       }
       case PM_CALL_TARGET_NODE: {
@@ -14802,8 +15036,9 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         pm_parentheses_node_t *n = (pm_parentheses_node_t *)node;
         if (!n->body || n->body->type == PM_STATEMENTS_NODE) {
             pm_statements_node_t *body = (pm_statements_node_t *)n->body;
-            if (body && body->body.size > 1)
+            if (body && body->body.size > 1) {
                 node->flags |= PM_PARENTHESES_NODE_FLAGS_MULTIPLE_STATEMENTS;
+            }
         }
         break;
       }
@@ -14828,42 +15063,50 @@ p3_finalize(const pm_node_t *raw, void *opaque)
       }
       case PM_ARGUMENTS_NODE: {
         pm_arguments_node_t *n = (pm_arguments_node_t *)node;
-        if (n->arguments.size)
+        if (n->arguments.size) {
             n->base.location =
                 p3_join(n->arguments.nodes[0]->location, n->arguments.nodes[n->arguments.size - 1]->location);
+        }
         uint32_t splats = 0;
         for (uint32_t i = 0; i < n->arguments.size; i++) {
             pm_node_t *argument = n->arguments.nodes[i];
-            if (argument->type == PM_SPLAT_NODE)
+            if (argument->type == PM_SPLAT_NODE) {
                 splats++;
-            else if (argument->type == PM_FORWARDING_ARGUMENTS_NODE)
+            }
+            else if (argument->type == PM_FORWARDING_ARGUMENTS_NODE) {
                 node->flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_FORWARDING;
+            }
             else if (argument->type == PM_KEYWORD_HASH_NODE) {
                 node->flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_KEYWORDS;
                 pm_node_list_t *elements = &((pm_keyword_hash_node_t *)argument)->elements;
                 for (uint32_t j = 0; j < elements->size; j++)
-                    if (elements->nodes[j]->type == PM_ASSOC_SPLAT_NODE)
+                    if (elements->nodes[j]->type == PM_ASSOC_SPLAT_NODE) {
                         node->flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_KEYWORD_SPLAT;
+                    }
             }
         }
-        if (splats)
+        if (splats) {
             node->flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_SPLAT;
-        if (splats > 1)
+        }
+        if (splats > 1) {
             node->flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_MULTIPLE_SPLATS;
+        }
         break;
       }
       case PM_ARRAY_NODE: {
         pm_node_list_t *elements = &((pm_array_node_t *)node)->elements;
         for (uint32_t i = 0; i < elements->size; i++)
-            if (elements->nodes[i]->type == PM_SPLAT_NODE)
+            if (elements->nodes[i]->type == PM_SPLAT_NODE) {
                 node->flags |= PM_ARRAY_NODE_FLAGS_CONTAINS_SPLAT;
+            }
         break;
       }
       case PM_STATEMENTS_NODE: {
         pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
         for (uint32_t i = 0; i < body->size; i++)
-            if (body->nodes[i]->type == PM_PRE_EXECUTION_NODE)
+            if (body->nodes[i]->type == PM_PRE_EXECUTION_NODE) {
                 node->flags |= PM_STATEMENTS_FLAGS_CONTAINS_PRE_EXECUTION;
+            }
         break;
       }
       case PM_INTERPOLATED_STRING_NODE:
@@ -14877,24 +15120,29 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         pm_visit_child_nodes(node, p3_finalize, opaque);
         bool dedented = heredoc && (node->flags & PM_INTERPOLATED_STRING_NODE_FLAGS_DEDENTED);
         if (node->type == PM_INTERPOLATED_X_STRING_NODE && heredoc) {
-            if (dedented)
+            if (dedented) {
                 heredoc_dedent_discard_empty_parts(q, &n->parts);
+            }
             return PM_VISIT_SKIP;
         }
         bool literal = true;
         pm_node_flags_t flags = 0;
-        if (q->ruby_parser->frozen_string_literal == 1)
+        if (q->ruby_parser->frozen_string_literal == 1) {
             flags = PM_INTERPOLATED_STRING_NODE_FLAGS_FROZEN;
-        else if (q->ruby_parser->frozen_string_literal == 0)
+        }
+        else if (q->ruby_parser->frozen_string_literal == 0) {
             flags = PM_INTERPOLATED_STRING_NODE_FLAGS_MUTABLE;
+        }
         for (uint32_t i = 0; i < n->parts.size; i++) {
             pm_node_t *part = n->parts.nodes[i];
             if (part->type == PM_STRING_NODE) {
-                if (!(part->flags & PM_STRING_FLAGS_FROZEN))
+                if (!(part->flags & PM_STRING_FLAGS_FROZEN)) {
                     literal = false;
+                }
                 part->flags |= PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN;
-                if (node->type == PM_INTERPOLATED_STRING_NODE)
+                if (node->type == PM_INTERPOLATED_STRING_NODE) {
                     part->flags &= ~PM_STRING_FLAGS_MUTABLE;
+                }
             }
             else if (part->type == PM_INTERPOLATED_STRING_NODE) {
                 if (!(part->flags & PM_NODE_FLAG_STATIC_LITERAL)) {
@@ -14908,13 +15156,15 @@ p3_finalize(const pm_node_t *raw, void *opaque)
                     statements && statements->body.size == 1 ? statements->body.nodes[0] : NULL;
                 if (value && value->type == PM_STRING_NODE) {
                     value->flags = (value->flags | PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN) & ~PM_STRING_FLAGS_MUTABLE;
-                    if (literal)
+                    if (literal) {
                         flags = PM_INTERPOLATED_STRING_NODE_FLAGS_MUTABLE;
+                    }
                 }
                 else if (value && value->type == PM_INTERPOLATED_STRING_NODE &&
                          (value->flags & PM_NODE_FLAG_STATIC_LITERAL)) {
-                    if (literal)
+                    if (literal) {
                         flags = PM_INTERPOLATED_STRING_NODE_FLAGS_MUTABLE;
+                    }
                 }
                 else {
                     literal = false;
@@ -14930,11 +15180,13 @@ p3_finalize(const pm_node_t *raw, void *opaque)
             node->flags &= ~(PM_NODE_FLAG_STATIC_LITERAL | PM_INTERPOLATED_STRING_NODE_FLAGS_FROZEN |
                              PM_INTERPOLATED_STRING_NODE_FLAGS_MUTABLE);
             node->flags |= flags;
-            if (literal)
+            if (literal) {
                 node->flags |= PM_NODE_FLAG_STATIC_LITERAL;
+            }
             /* Dedented fragments still participate in computing the flags. */
-            if (dedented)
+            if (dedented) {
                 heredoc_dedent_discard_empty_parts(q, &n->parts);
+            }
         }
         return PM_VISIT_SKIP;
       }
@@ -14975,15 +15227,17 @@ parse3_literal_flags(const pm_node_t *raw, void *opaque)
       }
       case PM_ASSOC_NODE: {
         const pm_assoc_node_t *assoc = (const pm_assoc_node_t *)node;
-        if (static_element_p(assoc->key) && static_element_p(assoc->value))
+        if (static_element_p(assoc->key) && static_element_p(assoc->value)) {
             node->flags |= PM_NODE_FLAG_STATIC_LITERAL;
+        }
         break;
       }
       case PM_RANGE_NODE: {
         const pm_range_node_t *range = (const pm_range_node_t *)node;
         if ((!range->left || range->left->type == PM_NIL_NODE || range->left->type == PM_INTEGER_NODE) &&
-            (!range->right || range->right->type == PM_NIL_NODE || range->right->type == PM_INTEGER_NODE))
+            (!range->right || range->right->type == PM_NIL_NODE || range->right->type == PM_INTEGER_NODE)) {
             node->flags |= PM_NODE_FLAG_STATIC_LITERAL;
+        }
         break;
       }
       default:
@@ -15185,8 +15439,9 @@ new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *p
     pm_location_t loc = *location;
     bool path = (kind == P3_TOP_CONST_REF) || (kind == P3_TOP_CONST_FIELD) || (kind == P3_CONST_PATH_REF) || (kind == P3_CONST_PATH_FIELD);
     bool target = (kind == P3_TOP_CONST_FIELD) || (kind == P3_CONST_PATH_FIELD);
-    if (!path)
+    if (!path) {
         return gettable(p, name, name_location);
+    }
     pm_constant_path_node_t *n = NEW_PM_NODE(constant_path, CONSTANT_PATH, loc);
     n->parent = parent;
     n->name = p3_name(q, name);
@@ -15199,12 +15454,14 @@ new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *p
         call->name = n->name;
         call->message_loc = n->name_loc;
         call->call_operator_loc = n->delimiter_loc;
-        if (call->receiver && call->receiver->type == PM_SELF_NODE)
+        if (call->receiver && call->receiver->type == PM_SELF_NODE) {
             call->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
+        }
         return &call->base;
     }
-    if (target)
+    if (target) {
         n->base.type = PM_CONSTANT_PATH_TARGET_NODE;
+    }
     return &n->base;
 }
 
@@ -15217,15 +15474,17 @@ new_call(struct parser_params *p, pm_node_t *receiver, ID operator, ID name, str
     pm_call_node_t *n = p3_call(q, receiver, name ? name : idCall, p3_from_sequence(arguments), loc);
     n->message_loc = optional_location(name_location);
     n->call_operator_loc = *operator_location;
-    if (operator == idANDDOT)
+    if (operator == idANDDOT) {
         n->base.flags |= PM_CALL_NODE_FLAGS_SAFE_NAVIGATION;
-    if (n->message_loc.length)
+    }
+    if (n->message_loc.length) {
         n->base.location = p3_join(
             n->receiver ? n->receiver->location : n->message_loc,
             p3_join(n->message_loc,
                     p3_join(n->closing_loc,
                             p3_join(n->arguments ? n->arguments->base.location : (pm_location_t){0},
                                     n->block ? n->block->location : (pm_location_t){0}))));
+    }
     return &n->base;
 }
 
@@ -15240,10 +15499,12 @@ new_field(struct parser_params *p, pm_node_t *receiver_value, ID operator, ID na
     n->name = p3_name(q, name_value);
     n->message_loc = *name_location;
     n->call_operator_loc = *operator_location;
-    if (n->receiver && n->receiver->type == PM_SELF_NODE)
+    if (n->receiver && n->receiver->type == PM_SELF_NODE) {
         n->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
-    if (operator == idANDDOT)
+    }
+    if (operator == idANDDOT) {
         n->base.flags |= PM_CALL_NODE_FLAGS_SAFE_NAVIGATION;
+    }
     return (pm_node_t *)n;
 }
 
@@ -15253,9 +15514,10 @@ aryset_check(struct parser_params *p, pm_arguments_node_t *args, const YYLTYPE *
     if (args) {
         for (uint32_t i = 0; i < args->arguments.size; i++) {
             pm_node_type_t type = args->arguments.nodes[i]->type;
-            if (type == PM_BLOCK_ARGUMENT_NODE || type == PM_KEYWORD_HASH_NODE)
+            if (type == PM_BLOCK_ARGUMENT_NODE || type == PM_KEYWORD_HASH_NODE) {
                 yyerror1(loc, type == PM_BLOCK_ARGUMENT_NODE ?
                          "block arg given in index assignment" : "keyword arg given in index assignment");
+            }
         }
     }
 }
@@ -15275,8 +15537,9 @@ new_aref(struct parser_params *p, enum p3_aref_kind kind, pm_node_t *receiver, s
         n->opening_loc = left;
         n->closing_loc = right;
         n->base.flags |= PM_CALL_NODE_FLAGS_ATTRIBUTE_WRITE;
-        if (receiver && receiver->type == PM_SELF_NODE)
+        if (receiver && receiver->type == PM_SELF_NODE) {
             n->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
+        }
         return (pm_node_t *)n;
     }
     pm_call_node_t *n = p3_call(q, receiver, idAREF, p3_from_sequence(arguments), loc);
@@ -15355,8 +15618,9 @@ new_array(struct parser_params *p, struct p3_sequence *elements_value, const YYL
     n->elements = p3_list(q, p3_from_sequence(elements_value));
     n->opening_loc = *opening;
     n->closing_loc = *closing;
-    if (n->opening_loc.length && n->closing_loc.length)
+    if (n->opening_loc.length && n->closing_loc.length) {
         n->base.location = p3_join(n->opening_loc, n->closing_loc);
+    }
     return (pm_node_t *)n;
 }
 
@@ -15414,8 +15678,9 @@ new_range(struct parser_params *p, enum p3_dot2_kind kind, pm_node_t *left, pm_n
     n->base.location =
         p3_join(n->operator_loc, p3_join(n->left ? n->left->location : (pm_location_t){0},
                                          n->right ? n->right->location : (pm_location_t){0}));
-    if (kind == P3_DOT3)
+    if (kind == P3_DOT3) {
         n->base.flags |= PM_RANGE_FLAGS_EXCLUDE_END;
+    }
     return (pm_node_t *)n;
 }
 
@@ -15444,8 +15709,9 @@ new_paren(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *locatio
     if (body && body->type == PM_STATEMENTS_NODE) {
         struct parse3_statements *statements = (struct parse3_statements *)body;
         if (statements->body.size > 1 || statements->trailing_semicolon ||
-            (body->flags & PM_STATEMENTS_FLAGS_LEADING_SEMICOLON))
+            (body->flags & PM_STATEMENTS_FLAGS_LEADING_SEMICOLON)) {
             n->base.flags |= PM_PARENTHESES_NODE_FLAGS_MULTIPLE_STATEMENTS;
+        }
     }
     n->opening_loc = *opening;
     n->closing_loc = *closing;
@@ -15473,8 +15739,9 @@ string_append(struct parser_params *p, pm_node_t *string, pm_node_t *part_value,
             for (uint32_t i = 0; i < parts->size; i++)
                 pm_node_list_append(q->arena, &n->parts, parts->nodes[i]);
         }
-        else
+        else {
             pm_node_list_append(q->arena, &n->parts, part);
+        }
         n->base.location = p3_join(n->base.location, part->location);
     }
     return string;
@@ -15488,8 +15755,9 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
     pm_interpolated_string_node_t *parts = (pm_interpolated_string_node_t *)parts_value;
     pm_location_t opening = {0}, closing = {0};
     pm_node_t *result;
-    if (!parts)
+    if (!parts) {
         parts = NEW_PM_NODE(interpolated_string, INTERPOLATED_STRING, loc);
+    }
     parts->base.location = loc;
     p3_string_bounds(q, &parts->base, &opening, &closing);
     bool heredoc = opening.length >= 2 && memcmp(RSTRING_PTR(q->source) + opening.start, "<<", 2) == 0;
@@ -15505,16 +15773,18 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
         }
         if (i) {
             pm_location_t previous = parts->parts.nodes[i - 1]->location;
-            if (previous.start + previous.length != part->location.start)
+            if (previous.start + previous.length != part->location.start) {
                 plain = false;
+            }
         }
         size += pm_string_length(&((pm_string_node_t *)part)->unescaped);
         encoding_flags |=
             part->flags & (PM_STRING_FLAGS_FORCED_UTF8_ENCODING | PM_STRING_FLAGS_FORCED_BINARY_ENCODING);
     }
     if (squiggly &&
-        (parts->parts.size > 1 || (parts->base.flags & PM_INTERPOLATED_STRING_NODE_FLAGS_DEDENTED)))
+        (parts->parts.size > 1 || (parts->base.flags & PM_INTERPOLATED_STRING_NODE_FLAGS_DEDENTED))) {
         plain = false;
+    }
     if (plain) {
         pm_string_t value = {0};
         pm_location_t content = {(heredoc || (kind == P3_STRING_LITERAL)) && closing.length
@@ -15554,45 +15824,57 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
         n->closing_loc = closing;
         n->content_loc = content;
         if (kind == P3_DYNA_SYMBOL && !parts->parts.size &&
-            closing.length == 2 && RSTRING_PTR(q->source)[closing.start + 1] == ':')
+            closing.length == 2 && RSTRING_PTR(q->source)[closing.start + 1] == ':') {
             n->content_loc = (pm_location_t){0};
+        }
         n->unescaped = value;
-        if (!(kind == P3_REGEXP_LITERAL))
+        if (!(kind == P3_REGEXP_LITERAL)) {
             n->base.flags |= encoding_flags;
-        if (kind == P3_XSTRING_LITERAL)
+        }
+        if (kind == P3_XSTRING_LITERAL) {
             n->base.type = PM_X_STRING_NODE;
-        if (kind == P3_REGEXP_LITERAL)
+        }
+        if (kind == P3_REGEXP_LITERAL) {
             n->base.type = PM_REGULAR_EXPRESSION_NODE;
-        if (kind == P3_DYNA_SYMBOL)
+        }
+        if (kind == P3_DYNA_SYMBOL) {
             n->base.type = PM_SYMBOL_NODE;
+        }
         result = &n->base;
     }
     else {
         parts->opening_loc = opening;
         parts->closing_loc = closing;
-        if (kind == P3_XSTRING_LITERAL)
+        if (kind == P3_XSTRING_LITERAL) {
             parts->base.type = PM_INTERPOLATED_X_STRING_NODE;
+        }
         if (kind == P3_REGEXP_LITERAL) {
             parts->base.type = PM_INTERPOLATED_REGULAR_EXPRESSION_NODE;
             /* As in Prism, the first literal fragment of a regexp in
              * US-ASCII source is binary, including when it is ASCII only. */
             if (p->enc == rb_usascii_encoding() && parts->parts.size &&
-                parts->parts.nodes[0]->type == PM_STRING_NODE)
+                parts->parts.nodes[0]->type == PM_STRING_NODE) {
                 parts->parts.nodes[0]->flags |= PM_STRING_FLAGS_FORCED_BINARY_ENCODING;
+            }
         }
-        if (kind == P3_DYNA_SYMBOL)
+        if (kind == P3_DYNA_SYMBOL) {
             parts->base.type = PM_INTERPOLATED_SYMBOL_NODE;
+        }
         result = &parts->base;
     }
     if (kind == P3_REGEXP_LITERAL) {
-        if (options & RE_ONIG_OPTION_IGNORECASE)
+        if (options & RE_ONIG_OPTION_IGNORECASE) {
             result->flags |= PM_REGULAR_EXPRESSION_FLAGS_IGNORE_CASE;
-        if (options & RE_ONIG_OPTION_MULTILINE)
+        }
+        if (options & RE_ONIG_OPTION_MULTILINE) {
             result->flags |= PM_REGULAR_EXPRESSION_FLAGS_MULTI_LINE;
-        if (options & RE_ONIG_OPTION_EXTEND)
+        }
+        if (options & RE_ONIG_OPTION_EXTEND) {
             result->flags |= PM_REGULAR_EXPRESSION_FLAGS_EXTENDED;
-        if (options & RE_OPTION_ONCE)
+        }
+        if (options & RE_OPTION_ONCE) {
             result->flags |= PM_REGULAR_EXPRESSION_FLAGS_ONCE;
+        }
         /* The encoding index retains the last non-'n' suffix. */
         switch (RE_OPTION_ENCODING_NONE(options) ? 'n' : RE_OPTION_ENCODING_IDX(options)) {
           case 'n':
@@ -15609,12 +15891,15 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
             break;
         }
     }
-    else if (result->type == PM_STRING_NODE)
+    else if (result->type == PM_STRING_NODE) {
         p3_literal_string_flags(p, result);
-    else if (result->type == PM_SYMBOL_NODE)
+    }
+    else if (result->type == PM_SYMBOL_NODE) {
         result->flags |= PM_NODE_FLAG_STATIC_LITERAL;
-    if (opening.length && closing.length)
+    }
+    if (opening.length && closing.length) {
         result->location = heredoc ? opening : p3_join(opening, closing);
+    }
     if (result->type == PM_REGULAR_EXPRESSION_NODE ||
         result->type == PM_INTERPOLATED_REGULAR_EXPRESSION_NODE) {
         const pm_list_node_t *last_error = q->parser->error_list.tail;
@@ -15686,8 +15971,9 @@ p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, struct
 {
     if (word && word->type == PM_INTERPOLATED_STRING_NODE) {
         pm_interpolated_string_node_t *parts = (pm_interpolated_string_node_t *)word;
-        if (parts->parts.size == 1 && parts->parts.nodes[0]->type == PM_STRING_NODE)
+        if (parts->parts.size == 1 && parts->parts.nodes[0]->type == PM_STRING_NODE) {
             word = parts->parts.nodes[0];
+        }
     }
     if (word && word->type == PM_STRING_NODE) {
         pm_string_t *string = &((pm_string_node_t *)word)->unescaped;
@@ -15697,15 +15983,18 @@ p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, struct
                 ascii = false;
                 break;
             }
-        if (ascii)
+        if (ascii) {
             word->flags &=
                 ~(PM_STRING_FLAGS_FORCED_UTF8_ENCODING | PM_STRING_FLAGS_FORCED_BINARY_ENCODING);
+        }
     }
     if (((kind == P3_SYMBOLS_ADD) || (kind == P3_QSYMBOLS_ADD)) && word) {
-        if (word->type == PM_STRING_NODE)
+        if (word->type == PM_STRING_NODE) {
             word->type = PM_SYMBOL_NODE;
-        else if (word->type == PM_INTERPOLATED_STRING_NODE)
+        }
+        else if (word->type == PM_INTERPOLATED_STRING_NODE) {
             word->type = PM_INTERPOLATED_SYMBOL_NODE;
+        }
     }
     return list_append(p, words, p3_from_node(word), location);
 }
@@ -15737,8 +16026,9 @@ new_while(struct parser_params *p, enum p3_while_kind kind, pm_node_t *predicate
     pm_location_t loc = *location;
     bool until = (kind == P3_UNTIL) || (kind == P3_UNTIL_MOD);
     pm_while_node_t *n = NEW_PM_NODE(while, WHILE, loc);
-    if (until)
+    if (until) {
         n->base.type = PM_UNTIL_NODE;
+    }
     n->predicate = predicate_value;
     n->statements = p3_statements(q, body);
     n->while_keyword_loc = *keyword;
@@ -15747,8 +16037,9 @@ new_while(struct parser_params *p, enum p3_while_kind kind, pm_node_t *predicate
     if ((kind == P3_WHILE_MOD) || (kind == P3_UNTIL_MOD)) {
         n->do_keyword_loc = (pm_location_t){0};
         n->end_keyword_loc = (pm_location_t){0};
-        if (body && body->type == PM_BEGIN_NODE)
+        if (body && body->type == PM_BEGIN_NODE) {
             n->base.flags |= PM_LOOP_FLAGS_BEGIN_MODIFIER;
+        }
     }
     return (pm_node_t *)n;
 }
@@ -15913,13 +16204,15 @@ new_block_parameters(struct parser_params *p, pm_parameters_node_t *parameters, 
                      const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing)
 {
     struct parse3_data *q = p->prism;
-    if (!opening && p3_empty_parameters(parameters))
+    if (!opening && p3_empty_parameters(parameters)) {
         return NULL;
+    }
     pm_location_t loc = *location;
     pm_block_parameters_node_t *n = NEW_PM_NODE(block_parameters, BLOCK_PARAMETERS, loc);
     n->parameters = parameters;
-    if (p3_empty_parameters(n->parameters))
+    if (p3_empty_parameters(n->parameters)) {
         n->parameters = NULL;
+    }
     n->opening_loc = optional_location(opening);
     n->closing_loc = optional_location(closing);
     n->locals = p3_list(q, p3_from_sequence(locals));
@@ -15959,8 +16252,9 @@ new_iter(struct parser_params *p, enum p3_brace_block_kind kind, pm_node_t *para
     numbered_parameter_locals(p, &n->locals, parameters_value);
     n->parameters = parameters_value;
     n->body = body_value;
-    if (n->body && n->body->type == PM_STATEMENTS_NODE && !((pm_statements_node_t *)n->body)->body.size)
+    if (n->body && n->body->type == PM_STATEMENTS_NODE && !((pm_statements_node_t *)n->body)->body.size) {
         n->body = NULL;
+    }
     scope_local_tbl(p, &n->base);
     return n;
 }
@@ -16029,8 +16323,9 @@ new_class(struct parser_params *p, pm_node_t *name, pm_node_t *superclass, pm_no
                   : ((pm_constant_read_node_t *)n->constant_path)->name;
     n->superclass = superclass;
     n->body = body;
-    if (n->body && n->body->type == PM_STATEMENTS_NODE)
+    if (n->body && n->body->type == PM_STATEMENTS_NODE) {
         n->body = (pm_node_t *)p3_statements(q, body);
+    }
     n->class_keyword_loc = *keyword;
     n->inheritance_operator_loc = *operator;
     n->end_keyword_loc = *end_keyword;
@@ -16051,8 +16346,9 @@ new_module(struct parser_params *p, pm_node_t *name, pm_node_t *body, const YYLT
                   ? ((pm_constant_path_node_t *)n->constant_path)->name
                   : ((pm_constant_read_node_t *)n->constant_path)->name;
     n->body = body;
-    if (n->body && n->body->type == PM_STATEMENTS_NODE)
+    if (n->body && n->body->type == PM_STATEMENTS_NODE) {
         n->body = (pm_node_t *)p3_statements(q, body);
+    }
     n->module_keyword_loc = *keyword;
     n->end_keyword_loc = *end_keyword;
     set_body_end(n->body, loc, n->end_keyword_loc);
@@ -16069,8 +16365,9 @@ new_sclass(struct parser_params *p, pm_node_t *receiver, pm_node_t *body, const 
     pm_singleton_class_node_t *n = NEW_PM_NODE(singleton_class, SINGLETON_CLASS, loc);
     n->expression = receiver;
     n->body = body;
-    if (n->body && n->body->type == PM_STATEMENTS_NODE)
+    if (n->body && n->body->type == PM_STATEMENTS_NODE) {
         n->body = (pm_node_t *)p3_statements(q, body);
+    }
     n->class_keyword_loc = *keyword;
     n->operator_loc = *operator;
     n->end_keyword_loc = *end_keyword;
@@ -16182,8 +16479,9 @@ new_resbody(struct parser_params *p, struct p3_sequence *exceptions, pm_node_t *
                                                : n->exceptions.size
                                                    ? n->exceptions.nodes[n->exceptions.size - 1]->location
                                                    : n->then_keyword_loc);
-    if (n->subsequent)
+    if (n->subsequent) {
         n->base.location = p3_join(n->base.location, n->subsequent->base.location);
+    }
     return (pm_node_t *)n;
 }
 
@@ -16218,8 +16516,9 @@ new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *locatio
     {
         pm_node_t *body = body_value;
         pm_begin_node_t *n;
-        if (body && body->type == PM_BEGIN_NODE)
+        if (body && body->type == PM_BEGIN_NODE) {
             n = (pm_begin_node_t *)body;
+        }
         else {
             struct parse3_begin *begin = (struct parse3_begin *)p3_alloc(q, PM_BEGIN_NODE, sizeof(*begin), loc);
             begin->statement_location = ((struct parse3_statements *)body_value)->statement_location;
@@ -16244,10 +16543,11 @@ new_case_branch(struct parser_params *p, enum p3_when_kind kind, p3_value_t cond
         pm_when_node_t *n = NEW_PM_NODE(when, WHEN, loc);
         n->conditions = p3_list(q, conditions);
         for (uint32_t i = 0; i < n->conditions.size; i++)
-            if (n->conditions.nodes[i]->type == PM_STRING_NODE)
+            if (n->conditions.nodes[i]->type == PM_STRING_NODE) {
                 n->conditions.nodes[i]->flags = (n->conditions.nodes[i]->flags |
                                                  PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN) &
                                                 ~PM_STRING_FLAGS_MUTABLE;
+            }
         n->statements = p3_statements(q, body);
         n->when_keyword_loc = *keyword;
         n->then_keyword_loc = *then_keyword;
@@ -16302,18 +16602,21 @@ new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *cond
         branch = p3_sequence_at(branch, 1);
     }
     pm_node_t *tail = p3_node(branch);
-    if (tail)
+    if (tail) {
         pm_node_list_append(q->arena, &conditions, tail);
+    }
     bool pattern = false;
     pm_else_node_t *otherwise = NULL;
     pm_node_list_t kept = {0};
     for (uint32_t i = 0; i < conditions.size; i++) {
         pm_node_t *child = conditions.nodes[i];
-        if (child->type == PM_ELSE_NODE)
+        if (child->type == PM_ELSE_NODE) {
             otherwise = (pm_else_node_t *)child;
+        }
         else {
-            if (child->type == PM_IN_NODE)
+            if (child->type == PM_IN_NODE) {
                 pattern = true;
+            }
             pm_node_list_append(q->arena, &kept, child);
         }
     }
@@ -16324,8 +16627,9 @@ new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *cond
     n->case_keyword_loc = *keyword;
     n->end_keyword_loc = *end_keyword;
     p3_conditional_end((pm_node_t *)otherwise, n->end_keyword_loc);
-    if (pattern)
+    if (pattern) {
         n->base.type = PM_CASE_MATCH_NODE;
+    }
     return (pm_node_t *)n;
 }
 
@@ -16359,8 +16663,9 @@ new_aryptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *pre
     n->posts = p3_list(q, p3_from_sequence(post));
     n->opening_loc = optional_location(opening);
     n->closing_loc = optional_location(closing);
-    if (!n->rest && !n->posts.size && pre && pre->trailing_comma.length)
+    if (!n->rest && !n->posts.size && pre && pre->trailing_comma.length) {
         n->rest = (pm_node_t *)NEW_PM_NODE(implicit_rest, IMPLICIT_REST, pre->trailing_comma);
+    }
     return (pm_node_t *)n;
 }
 
@@ -16398,11 +16703,12 @@ new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *ele
     pm_hash_pattern_node_t *n = NEW_PM_NODE(hash_pattern, HASH_PATTERN, loc);
     n->constant = constant;
     n->rest = rest_value;
-    if (elements)
+    if (elements) {
         for (long i = 0; i < p3_sequence_size(p3_from_sequence(elements)); i++) {
             p3_value_t pair = p3_sequence_at(p3_from_sequence(elements), i);
-            if (!p3_sequence_p(pair) || p3_sequence_size(pair) < 2)
+            if (!p3_sequence_p(pair) || p3_sequence_size(pair) < 2) {
                 continue;
+            }
             p3_value_t token = p3_sequence_at(pair, 0), value = p3_sequence_at(pair, 1);
             pm_node_t *key = p3_to_node(token);
             pm_assoc_node_t *assoc = NEW_PM_NODE(assoc, ASSOC, p3_join(key->location, p3_vloc(value)));
@@ -16410,6 +16716,7 @@ new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *ele
             assoc->value = p3_as_node(p, value);
             pm_node_list_append(q->arena, &n->elements, &assoc->base);
         }
+    }
     n->opening_loc = optional_location(opening);
     n->closing_loc = optional_location(closing);
     pm_location_t extent = n->constant ? n->constant->location : (pm_location_t){0};
@@ -16417,10 +16724,12 @@ new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *ele
     extent = p3_join(extent, n->closing_loc);
     for (uint32_t i = 0; i < n->elements.size; i++)
         extent = p3_join(extent, n->elements.nodes[i]->location);
-    if (n->rest)
+    if (n->rest) {
         extent = p3_join(extent, n->rest->location);
-    if (extent.length)
+    }
+    if (extent.length) {
         n->base.location = extent;
+    }
     return (pm_node_t *)n;
 }
 
@@ -16499,14 +16808,16 @@ static rb_parser_string_t *
 p3_gets(struct parser_params *p, rb_parser_input_data input, int line)
 {
     struct lex_pointer_string *data = (struct lex_pointer_string *)input;
-    if (data->ptr >= RSTRING_LEN(data->str))
+    if (data->ptr >= RSTRING_LEN(data->str)) {
         return NULL;
+    }
     p->lex.next_line_offset = (uint32_t)data->ptr;
     const char *start = RSTRING_PTR(data->str) + data->ptr;
     long length = RSTRING_LEN(data->str) - data->ptr;
     const char *end = memchr(start, '\n', length);
-    if (end)
+    if (end) {
         length = end + 1 - start;
+    }
     data->ptr += length;
     return rb_parser_encoding_string_new(p, start, length, rb_enc_get(data->str));
 }
@@ -16519,18 +16830,22 @@ p3_mark(void *ptr)
     rb_gc_mark(q->source);
     rb_gc_mark(q->path);
     rb_gc_mark(q->errors);
-    if (q->ruby_parser)
+    if (q->ruby_parser) {
         rb_ruby_parser_mark(q->ruby_parser);
+    }
 }
+
 static void
 p3_free(void *ptr)
 {
     struct parse3_data *q = ptr;
     if (!q) return;
-    if (q->ruby_parser)
+    if (q->ruby_parser) {
         rb_ruby_parser_free(q->ruby_parser);
+    }
     ruby_xfree(q);
 }
+
 static const rb_data_type_t p3_type = {
     "parse3 parser", {p3_mark, p3_free, NULL}, 0, 0, RUBY_TYPED_FREE_IMMEDIATELY};
 
@@ -16543,8 +16858,9 @@ parse3_parse_body(VALUE owner)
     const pm_options_t *options = q->options;
     pm_line_offset_list_clear(&q->parser->line_offsets);
     for (long i = 0; i < RSTRING_LEN(q->source); i++) {
-        if (RSTRING_PTR(q->source)[i] == '\n')
+        if (RSTRING_PTR(q->source)[i] == '\n') {
             pm_line_offset_list_append(&q->parser->metadata_arena, &q->parser->line_offsets, (uint32_t)i + 1);
+        }
     }
     struct parser_params *p = q->ruby_parser = ruby_xcalloc(1, sizeof(struct parser_params));
     parser_initialize(p);
@@ -16567,8 +16883,9 @@ parse3_parse_body(VALUE owner)
                               options->frozen_string_literal == PM_OPTIONS_FROZEN_STRING_LITERAL_ENABLED;
     parser_prepare(p);
     yyparse(p);
-    if (p->error_p)
+    if (p->error_p) {
         rb_exc_raise(parse3_syntax_error(q));
+    }
     const char *encoding_name = rb_enc_name(p->enc);
     q->parser->encoding = pm_encoding_find((const uint8_t *)encoding_name,
                                            (const uint8_t *)encoding_name + strlen(encoding_name));
