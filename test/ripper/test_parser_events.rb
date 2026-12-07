@@ -1279,6 +1279,25 @@ class TestRipper::ParserEvents < Test::Unit::TestCase
     assert_equal true, thru_regexp_literal
   end
 
+  def test_regexp_literal_onig_error
+    {
+      "/(?<=a*)/\n" => [[:compile_error, 17, 9], [:on_regexp_literal, 17, 9], [:on_program, 17, 10]],
+      "/(?<=a*)/; /[z-a]/; /x/\n" => [[:compile_error, 17, 9], [:on_regexp_literal, 17, 9],
+                                     [:compile_error, 17, 18], [:on_regexp_literal, 17, 18],
+                                     [:on_regexp_literal, 17, 23], [:on_program, 17, 24]],
+    }.each do |source, expected|
+      parser = TestRipper::DummyParser.new(source, "regexp.rb", 17)
+      events = []
+      parser.hook(:compile_error, :on_regexp_literal, :on_program) do |event, *|
+        events << [event, parser.lineno, parser.column]
+        assert_nil $!
+      end
+      assert_not_nil parser.parse
+      assert_predicate parser, :error?
+      assert_equal expected, events
+    end
+  end
+
   def test_regexp_compile_error_recovery
     parser = TestRipper::DummyParser.new("/[z-a]/; /(?<a>x)/ =~ 'x'; /[a/; a\n")
     events = []
