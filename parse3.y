@@ -14069,6 +14069,20 @@ p3_resolve(const pm_node_t *raw, void *data)
     return PM_VISIT_DESCEND;
 }
 
+static void
+range_op(struct parser_params *p, pm_node_t *node)
+{
+    if (node == 0) return;
+
+    value_expr(p, node);
+    if (node->type == PM_INTEGER_NODE) {
+        if (!e_option_supplied(p)) rb_warn0L(parse3_node_line(p, node), "integer literal in flip-flop");
+        /* The Prism compiler compares bare integer endpoints with $. */
+        return;
+    }
+    cond0(p, node, COND_IN_FF, true);
+}
+
 /* The grammar reduces ranges and regexps before it knows whether they are
  * predicates. These Prism node pairs deliberately have identical layouts. */
 static void
@@ -14122,10 +14136,8 @@ cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool top)
       case PM_RANGE_NODE:
         if (top) {
             pm_range_node_t *range = (pm_range_node_t *)node;
-            value_expr(p, range->left);
-            cond0(p, range->left, COND_IN_FF, true);
-            value_expr(p, range->right);
-            cond0(p, range->right, COND_IN_FF, true);
+            range_op(p, range->left);
+            range_op(p, range->right);
             node->type = PM_FLIP_FLOP_NODE;
         }
         break;
@@ -14135,14 +14147,9 @@ cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool top)
         SWITCH_BY_COND_TYPE(type, warning, "symbol ");
         break;
 
-      case PM_INTEGER_NODE:
-        if (type == COND_IN_FF) {
-            if (!e_option_supplied(p)) rb_warn0("integer literal in flip-flop");
-            break;
-        }
-        /* fall through */
       case PM_SOURCE_LINE_NODE:
       case PM_SOURCE_ENCODING_NODE:
+      case PM_INTEGER_NODE:
       case PM_FLOAT_NODE:
       case PM_RATIONAL_NODE:
       case PM_IMAGINARY_NODE:
