@@ -101,8 +101,6 @@ static const YYLTYPE NULL_LOC = {0};
 struct parse3_data;
 struct def_head;
 struct lex_context;
-enum p3_value_kind { P3_ABSENT, P3_NODE, P3_TEXT, P3_NUMBER };
-
 struct p3_token {
     const char *bytes;
     size_t length;
@@ -110,19 +108,6 @@ struct p3_token {
     int kind;
     rb_encoding *encoding;
 };
-struct p3_sequence;
-/* Heterogeneous construction values and shared factory arguments use this C
- * union. Ordinary grammar symbols carry raw Prism/token/list pointers in
- * YYSTYPE. No carrier is a Ruby object or an intermediate legacy AST. */
-typedef struct {
-    enum p3_value_kind kind;
-    union {
-        pm_node_t *node;
-        struct p3_token *token;
-        int number;
-    };
-} p3_value_t;
-
 /* Preserve NULL slots during reductions. Once a list needs compaction,
  * each conversion builds a separate array for its consumer. */
 struct p3_sequence {
@@ -189,12 +174,6 @@ struct case_labels {
 
 struct p3_delimiter { pm_node_t *node; pm_location_t opening, closing; struct p3_delimiter *next; };
 
-#define P3_NONE ((p3_value_t){0})
-
-static inline bool p3_text_p(p3_value_t v) { return v.kind == P3_TEXT; }
-
-static inline p3_value_t p3_number(int n) { return (p3_value_t){.kind = P3_NUMBER, .number = n}; }
-
 static inline long
 p3_sequence_size(const struct p3_sequence *list)
 {
@@ -210,12 +189,6 @@ p3_sequence_at(const struct p3_sequence *list, long i)
     return list->nodes.nodes[i];
 }
 
-static inline p3_value_t p3_from_node(pm_node_t *n) { return n ? (p3_value_t){.kind=P3_NODE, .node=n} : P3_NONE; }
-
-static inline p3_value_t p3_from_token(struct p3_token *t) { return t ? (p3_value_t){.kind=P3_TEXT, .token=t} : P3_NONE; }
-
-static inline pm_node_t *p3_to_node(p3_value_t v) { RUBY_ASSERT(v.kind==P3_NODE || v.kind==P3_ABSENT); return v.kind==P3_NODE ? v.node : NULL; }
-
 static struct p3_sequence *p3_sequence_push(struct parser_params *p, struct p3_sequence *list, pm_node_t *item);
 static struct p3_sequence *p3_sequence_unshift(struct parser_params *p, struct p3_sequence *list, pm_node_t *item);
 static struct p3_sequence *p3_sequence_concat(struct parser_params *p, struct p3_sequence *list, const struct p3_sequence *other);
@@ -230,7 +203,7 @@ struct parse3_data {
     struct p3_token_list tokens;
     struct p3_segment_list string_segments;
     pm_node_t *result;
-    p3_value_t literal;
+    pm_node_t *literal;
     struct pattern_table *pattern_tables;
     struct pattern_table *pattern_key_tables;
     struct p3_delimiter *delimiters;
@@ -403,11 +376,11 @@ static pm_node_t *new_aryptn(struct parser_params *p, pm_node_t *constant, struc
 static pm_node_t *new_fndptn(struct parser_params *p, pm_node_t *constant, pm_node_t *left_value, struct p3_sequence *requireds, pm_node_t *right_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_implicit_pattern_target(struct parser_params *p, ID id, const pm_symbol_node_t *key);
 static pm_node_t *new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *elements, pm_node_t *rest_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
-static p3_value_t parse3_scan(struct parser_params *p, int kind, struct p3_token *raw);
+static pm_node_t *parse3_scan(struct parser_params *p, int kind, struct p3_token *raw);
 static void parse3_heredoc_start(struct parser_params *p, rb_strterm_heredoc_t *here);
 static void parse3_string_begin(struct parser_params *p);
 static void parse3_string_boundary(struct parser_params *p, bool before);
-static p3_value_t parse3_string(struct parser_params *p, rb_parser_string_t *string);
+static pm_node_t *parse3_string(struct parser_params *p, rb_parser_string_t *string);
 static pm_lambda_node_t *new_lambda_body(struct parser_params *p, pm_node_t *body, const YYLTYPE *opening_loc, const YYLTYPE *closing_loc);
 static void parse3_compile_error(struct parser_params *p, const char *format, ...);
 #ifndef RIPPER
@@ -2175,7 +2148,6 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     struct p3_find_pattern_tail *find_pattern;
     struct p3_hash_pattern_tail *hash_pattern;
     struct p3_pattern_pair pattern_pair;
-    p3_value_t value;
     ID id;
     int num;
     st_table *tbl;
@@ -6113,23 +6085,20 @@ static enum yytokentype here_document(struct parser_params *p, rb_strterm_heredo
 static pm_node_t *new_number_literal(struct parser_params *p, enum yytokentype type, int base, int seen_point, enum rb_numeric_type numeric_type);
 
 static void
-parse3_set_literal(struct parser_params *p, p3_value_t value)
+parse3_set_literal(struct parser_params *p, pm_node_t *node)
 {
-    p->prism->literal = value;
-    if (value.kind == P3_NODE) p->lval->node = value.node;
-    else p->lval->value = value;
+    p->prism->literal = node;
+    p->lval->node = node;
 }
 
 #define set_parser_s_value(x) parse3_set_literal(p, (x))
 
-# define parse3_string_payload(p,x) parse3_string(p,(x))
 # define set_yylval_str(x) \
 do { \
   rb_parser_string_t *string = (x); \
   string_buffer_append(p, string); \
-  set_parser_s_value(parse3_string_payload(p, string)); \
+  set_parser_s_value(parse3_string(p, string)); \
 } while(0)
-# define set_yylval_num(x) { yylval.num = (x); p->prism->literal = p3_number(x); }
 # define set_yylval_id(x) (yylval.id = (x))
 # define set_yylval_name(x) set_yylval_id(x)
 # define yylval_id() (yylval.id)
@@ -6146,27 +6115,15 @@ parse3_has_token(struct parser_params *p)
     return p->lex.pcur > p->lex.ptok;
 }
 
-static void
-parse3_set_token(struct parser_params *p, int kind, p3_value_t value)
-{
-    switch (kind) {
-      case tINTEGER: case tFLOAT: case tRATIONAL: case tIMAGINARY: case tCHAR: case tNTH_REF: case tBACK_REF: case tSTRING_CONTENT:
-        p->lval->node = p3_to_node(value);
-        break;
-      default:
-        break;
-    }
-}
-
-static p3_value_t
+static pm_node_t *
 parse3_token_value(struct parser_params *p, enum yytokentype t)
 {
     struct p3_token *str = p3_token_new(p->prism, p->lex.ptok, p->lex.pcur - p->lex.ptok, p->enc);
     RUBY_SET_YYLLOC(*p->yylloc);
-    p3_value_t rval = parse3_scan(p, t, str);
+    pm_node_t *node = parse3_scan(p, t, str);
     RUBY_SET_YYLLOC(*p->yylloc);
     token_flush(p);
-    return rval;
+    return node;
 }
 
 static void
@@ -6174,7 +6131,8 @@ parse3_dispatch_token(struct parser_params *p, enum yytokentype t)
 {
     if (!parse3_has_token(p)) return;
 
-    parse3_set_token(p, t, parse3_token_value(p, t));
+    pm_node_t *node = parse3_token_value(p, t);
+    if (node) p->lval->node = node;
 }
 
 #define dispatch_scan_event(p, t) parse3_dispatch_token(p, t)
@@ -6186,7 +6144,7 @@ parse3_dispatch_delayed_token(struct parser_params *p, enum yytokentype t)
     int saved_line = p->ruby_sourceline;
     YYLTYPE saved_location = *p->yylloc;
     const char *saved_tokp = p->lex.ptok;
-    p3_value_t s_value;
+    pm_node_t *node;
     struct p3_token *str;
 
     if (!has_delayed_token(p)) return;
@@ -6196,8 +6154,8 @@ parse3_dispatch_delayed_token(struct parser_params *p, enum yytokentype t)
     rb_parser_string_free(p, p->delayed.token);
     p->delayed.token = NULL;
     RUBY_SET_YYLLOC_OF_DELAYED_TOKEN(*p->yylloc);
-    s_value = parse3_scan(p, t, str);
-    parse3_set_token(p, t, s_value);
+    node = parse3_scan(p, t, str);
+    if (node) p->lval->node = node;
 #ifdef RIPPER
     *p->yylloc = saved_location;
 #else
@@ -7563,7 +7521,10 @@ parser_string_term(struct parser_params *p, int func)
 {
     p->lex.strterm = 0;
     if (func & STR_FUNC_REGEXP) {
-        set_yylval_num(regx_options(p));
+        yylval.num = regx_options(p);
+        /* Preserve the second scan and its effect on the lexer token buffer. */
+        (void)regx_options(p);
+        p->prism->literal = NULL;
         dispatch_scan_event(p, tREGEXP_END);
         SET_LEX_STATE(EXPR_END);
         return tREGEXP_END;
@@ -8042,7 +8003,7 @@ set_number_literal(struct parser_params *p, enum yytokentype type, int suffix, i
         type = tIMAGINARY;
     }
 
-    set_parser_s_value(p3_from_node(new_number_literal(p, type, base, seen_point, numeric_type)));
+    set_parser_s_value(new_number_literal(p, type, base, seen_point, numeric_type));
     SET_LEX_STATE(EXPR_END);
     return type;
 }
@@ -10170,7 +10131,7 @@ yylex(YYSTYPE *lval, YYLTYPE *yylloc, struct parser_params *p)
 
     p->lval = lval;
     lval->node = 0;
-    p->prism->literal = P3_NONE;
+    p->prism->literal = NULL;
     p->yylloc = yylloc;
 
     t = parser_yylex(p);
@@ -13108,14 +13069,6 @@ p3_alloc(struct parse3_data *q, pm_node_type_t type, size_t size, pm_location_t 
     return node;
 }
 
-#define P3_WRAP(node) p3_from_node((pm_node_t *)node)
-
-static pm_node_t *
-p3_node(p3_value_t value)
-{
-    return value.kind == P3_NODE ? value.node : NULL;
-}
-
 static pm_location_t
 node_location(const pm_node_t *node)
 {
@@ -13804,7 +13757,7 @@ parse3_heredoc_start(struct parser_params *p, rb_strterm_heredoc_t *here)
     q->string_squiggly = opening.length >= 3 && RSTRING_PTR(q->source)[opening.start + 2] == '~';
 }
 
-static p3_value_t
+static pm_node_t *
 p3_quoted_heredoc_parts(struct parser_params *p, pm_string_node_t *string)
 {
     struct parse3_data *q = p->prism;
@@ -13827,12 +13780,12 @@ p3_quoted_heredoc_parts(struct parser_params *p, pm_string_node_t *string)
         offset += count;
     }
     if (offset != size || parts->parts.size < 2) {
-        return P3_WRAP(string);
+        return &string->base;
     }
-    return P3_WRAP(parts);
+    return &parts->base;
 }
 
-static p3_value_t
+static pm_node_t *
 p3_string_segments(struct parser_params *p, pm_string_node_t *string)
 {
     struct parse3_data *q = p->prism;
@@ -13845,7 +13798,7 @@ p3_string_segments(struct parser_params *p, pm_string_node_t *string)
                 return p3_quoted_heredoc_parts(p, string);
             }
         }
-        return P3_WRAP(string);
+        return &string->base;
     }
     uint32_t cooked_length = (uint32_t)pm_string_length(&string->unescaped);
     uint32_t previous_end = q->string_segments.values[count - 1].cooked_end;
@@ -13861,7 +13814,7 @@ p3_string_segments(struct parser_params *p, pm_string_node_t *string)
             split = true;
         }
     if (!split) {
-        return P3_WRAP(string);
+        return &string->base;
     }
     pm_interpolated_string_node_t *parts =
         NEW_PM_NODE(interpolated_string, INTERPOLATED_STRING, string->base.location);
@@ -13899,14 +13852,14 @@ p3_string_segments(struct parser_params *p, pm_string_node_t *string)
         offset = cooked_end;
     }
     if (offset != cooked_length || parts->parts.size < 2) {
-        return P3_WRAP(string);
+        return &string->base;
     }
     parts->base.location =
         p3_join(parts->parts.nodes[0]->location, parts->parts.nodes[parts->parts.size - 1]->location);
-    return P3_WRAP(parts);
+    return &parts->base;
 }
 
-static p3_value_t
+static pm_node_t *
 parse3_string(struct parser_params *p, rb_parser_string_t *string)
 {
     struct parse3_data *q = p->prism;
@@ -14023,7 +13976,7 @@ new_number_literal(struct parser_params *p, enum yytokentype type, int base, int
     return numeric;
 }
 
-static p3_value_t
+static pm_node_t *
 parse3_scan(struct parser_params *p, int kind, struct p3_token *raw)
 {
     struct parse3_data *q = p->prism;
@@ -14041,25 +13994,25 @@ parse3_scan(struct parser_params *p, int kind, struct p3_token *raw)
       case k__END__:
         q->parser->data_loc = (pm_location_t){loc.start, (uint32_t)RSTRING_LEN(q->source) - loc.start};
         q->parser->source_end = q->parser->start + loc.start;
-        return p3_from_token(raw);
+        return NULL;
       case tINTEGER:
       case tFLOAT:
       case tRATIONAL:
       case tIMAGINARY: {
-        pm_node_t *numeric = p3_node(q->literal);
+        pm_node_t *numeric = q->literal;
         numeric->location = loc;
         if (kind == tIMAGINARY) {
             pm_node_t *child = ((pm_imaginary_node_t *)numeric)->numeric;
             child->location = loc;
             child->location.length--;
         }
-        return q->literal;
+        return numeric;
       }
       case tSTRING_CONTENT:
       case tCHAR: {
-        pm_node_t *existing = p3_node(p->prism->literal);
+        pm_node_t *existing = q->literal;
         if (existing && existing->type == PM_INTERPOLATED_STRING_NODE) {
-            return p->prism->literal;
+            return existing;
         }
         if (existing && existing->type == PM_STRING_NODE) {
             existing->location = loc;
@@ -14070,13 +14023,12 @@ parse3_scan(struct parser_params *p, int kind, struct p3_token *raw)
                 string->opening_loc = (pm_location_t){loc.start, 1};
                 string->content_loc = (pm_location_t){loc.start + 1, loc.length - 1};
             }
-            return p->prism->literal;
+            return existing;
         }
         pm_string_node_t *n = NEW_PM_NODE(string, STRING, loc);
-        const struct p3_token *content = p3_text_p(q->literal) ? q->literal.token : raw;
         const uint8_t *copy =
-            pm_arena_memdup(q->arena, content->bytes, content->length, PRISM_ALIGNOF(uint8_t));
-        pm_string_init(&n->unescaped, copy, content->length);
+            pm_arena_memdup(q->arena, raw->bytes, raw->length, PRISM_ALIGNOF(uint8_t));
+        pm_string_init(&n->unescaped, copy, raw->length);
         n->content_loc = loc;
         p3_literal_string_flags(p, &n->base);
         p3_escaped_encoding(p, &n->base, (const uint8_t *)raw->bytes, raw->length);
@@ -14084,21 +14036,21 @@ parse3_scan(struct parser_params *p, int kind, struct p3_token *raw)
             n->opening_loc = (pm_location_t){loc.start, 1};
             n->content_loc = (pm_location_t){loc.start + 1, loc.length - 1};
         }
-        return P3_WRAP(n);
+        return &n->base;
       }
       case tNTH_REF: {
         pm_numbered_reference_read_node_t *n = NEW_PM_NODE(numbered_reference_read, NUMBERED_REFERENCE_READ, loc);
         unsigned long number = strtoul(raw->bytes + 1, NULL, 10);
         n->number = number > INT_MAX ? 0 : (uint32_t)number;
-        return P3_WRAP(n);
+        return &n->base;
       }
       case tBACK_REF: {
         pm_back_reference_read_node_t *n = NEW_PM_NODE(back_reference_read, BACK_REFERENCE_READ, loc);
         n->name = p3_token_name(q, raw);
-        return P3_WRAP(n);
+        return &n->base;
       }
       default:
-        return p3_from_token(raw);
+        return NULL;
     }
 }
 
