@@ -302,7 +302,7 @@ static pm_node_t *new_call(struct parser_params *p, pm_node_t *receiver, ID oper
 static pm_node_t *new_field(struct parser_params *p, pm_node_t *receiver_value, ID operator, ID name_value, const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location);
 enum p3_aref_kind { P3_AREF, P3_AREF_FIELD };
 static pm_node_t *new_aref(struct parser_params *p, enum p3_aref_kind kind, pm_node_t *receiver, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
-static struct p3_sequence *args_add_star(struct parser_params *p, p3_value_t list_value, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *operator);
+static struct p3_sequence *args_add_star(struct parser_params *p, struct p3_sequence *list, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *operator);
 static struct p3_sequence *mlhs_add_post(struct parser_params *p, struct p3_sequence *head, struct p3_sequence *post, const YYLTYPE *location);
 static pm_node_t *new_mlhs_paren(struct parser_params *p, p3_value_t elements, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static struct p3_sequence *new_mrhs(struct parser_params *p, struct p3_sequence *elements, const YYLTYPE *location);
@@ -3060,42 +3060,42 @@ mlhs_basic	: mlhs_head
                     }
                 | mlhs_head tSTAR mlhs_node
                     {
-                        $$ = args_add_star(p, p3_from_sequence($1), $3, &@$, &@tSTAR);
+                        $$ = args_add_star(p, $1, $3, &@$, &@tSTAR);
                     /*% ripper: mlhs_add_star!($:1, $:3) %*/
                     }
                 | mlhs_head tSTAR mlhs_node ',' mlhs_items(mlhs_item)
                     {
-                        $$ = mlhs_add_post(p, args_add_star(p, p3_from_sequence($1), $3, &@$, &@tSTAR), $5, &@$);
+                        $$ = mlhs_add_post(p, args_add_star(p, $1, $3, &@$, &@tSTAR), $5, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!($:1, $:3), $:5) %*/
                     }
                 | mlhs_head tSTAR
                     {
-                        $$ = args_add_star(p, p3_from_sequence($1), NULL, &@$, &@tSTAR);
+                        $$ = args_add_star(p, $1, NULL, &@$, &@tSTAR);
                     /*% ripper: mlhs_add_star!($:1, Qnil) %*/
                     }
                 | mlhs_head tSTAR ',' mlhs_items(mlhs_item)
                     {
-                        $$ = mlhs_add_post(p, args_add_star(p, p3_from_sequence($1), NULL, &@$, &@tSTAR), $4, &@$);
+                        $$ = mlhs_add_post(p, args_add_star(p, $1, NULL, &@$, &@tSTAR), $4, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!($:1, Qnil), $:4) %*/
                     }
                 | tSTAR mlhs_node
                     {
-                        $$ = args_add_star(p, p3_from_sequence(new_list(p, &@$)), $2, &@$, &@tSTAR);
+                        $$ = args_add_star(p, new_list(p, &@$), $2, &@$, &@tSTAR);
                     /*% ripper: mlhs_add_star!(mlhs_new!, $:2) %*/
                     }
                 | tSTAR mlhs_node ',' mlhs_items(mlhs_item)
                     {
-                        $$ = mlhs_add_post(p, args_add_star(p, p3_from_sequence(new_list(p, &@$)), $2, &@$, &@tSTAR), $4, &@$);
+                        $$ = mlhs_add_post(p, args_add_star(p, new_list(p, &@$), $2, &@$, &@tSTAR), $4, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!(mlhs_new!, $:2), $:4) %*/
                     }
                 | tSTAR
                     {
-                        $$ = args_add_star(p, p3_from_sequence(new_list(p, &@$)), NULL, &@$, &@tSTAR);
+                        $$ = args_add_star(p, new_list(p, &@$), NULL, &@$, &@tSTAR);
                     /*% ripper: mlhs_add_star!(mlhs_new!, Qnil) %*/
                     }
                 | tSTAR ',' mlhs_items(mlhs_item)
                     {
-                        $$ = mlhs_add_post(p, args_add_star(p, p3_from_sequence(new_list(p, &@$)), NULL, &@$, &@tSTAR), $3, &@$);
+                        $$ = mlhs_add_post(p, args_add_star(p, new_list(p, &@$), NULL, &@$, &@tSTAR), $3, &@$);
                     /*% ripper: mlhs_add_post!(mlhs_add_star!(mlhs_new!, Qnil), $:3) %*/
                     }
                 ;
@@ -3734,12 +3734,12 @@ mrhs		: args ',' arg_value
                     }
                 | args ',' tSTAR arg_value
                     {
-                        $$ = args_add_star(p, p3_from_sequence(new_mrhs(p, $args, &@$)), $arg_value, &@$, &@tSTAR);
+                        $$ = args_add_star(p, new_mrhs(p, $args, &@$), $arg_value, &@$, &@tSTAR);
                     /*% ripper: mrhs_add_star!(mrhs_new_from_args!($:args), $:arg_value) %*/
                     }
                 | tSTAR arg_value
                     {
-                        $$ = args_add_star(p, p3_from_sequence(new_list(p, &@$)), $arg_value, &@$, &@tSTAR);
+                        $$ = args_add_star(p, new_list(p, &@$), $arg_value, &@$, &@tSTAR);
                     /*% ripper: mrhs_add_star!(mrhs_new!, $:arg_value) %*/
                     }
                 ;
@@ -4643,7 +4643,7 @@ case_args	: arg_value
                     }
                 | tSTAR arg_value
                     {
-                        $$ = args_add_star(p, p3_from_sequence(new_list(p, &@$)), $arg_value, &@$, &@tSTAR);
+                        $$ = args_add_star(p, new_list(p, &@$), $arg_value, &@$, &@tSTAR);
                     /*% ripper: args_add_star!(args_new!, $:arg_value) %*/
                     }
                 | case_args[non_last_args] ',' arg_value
@@ -4654,7 +4654,7 @@ case_args	: arg_value
                     }
                 | case_args[non_last_args] ',' tSTAR arg_value
                     {
-                        $$ = args_add_star(p, p3_from_sequence($non_last_args), $arg_value, &@$, &@tSTAR);
+                        $$ = args_add_star(p, $non_last_args, $arg_value, &@$, &@tSTAR);
                     /*% ripper: args_add_star!($:non_last_args, $:arg_value) %*/
                     }
                 ;
@@ -15313,19 +15313,18 @@ new_splat(struct parser_params *p, pm_node_t *value, const YYLTYPE *location, co
 }
 
 static struct p3_sequence *
-args_add_star(struct parser_params *p, p3_value_t list_value, pm_node_t *value, const YYLTYPE *location,
+args_add_star(struct parser_params *p, struct p3_sequence *list, pm_node_t *value, const YYLTYPE *location,
               const YYLTYPE *operator)
 {
     struct parse3_data *q = p->prism;
-    p3_value_t list = list_value;
-    if (!p3_sequence_p(list))
-        list = p3_values(p, 1, list);
+    if (!list) {
+        list = new_list_with_item(p, NULL);
+    }
     pm_splat_node_t *n = NEW_PM_NODE(splat, SPLAT, node_location(value));
     n->expression = value;
     n->operator_loc = *operator;
     n->base.location = p3_join(n->operator_loc, n->base.location);
-    p3_sequence_push(p, list, P3_WRAP(n));
-    return p3_to_sequence(list);
+    return list_append(p, list, p3_from_node(&n->base), location);
 }
 
 static struct p3_sequence *
