@@ -1279,6 +1279,19 @@ class TestRipper::ParserEvents < Test::Unit::TestCase
     assert_equal true, thru_regexp_literal
   end
 
+  def test_regexp_compile_error_recovery
+    parser = TestRipper::DummyParser.new("/[z-a]/; /(?<a>x)/ =~ 'x'; /[a/; a\n")
+    events = []
+    parser.hook(:compile_error, :on_regexp_literal, :on_binary) do |event, *|
+      events << [event, parser.lineno, parser.column]
+    end
+    assert_match(/,ref\(a\)\]\z/, parser.parse.to_s)
+    assert_predicate parser, :error?
+    assert_equal [[:compile_error, 1, 7], [:on_regexp_literal, 1, 7],
+                  [:on_regexp_literal, 1, 18], [:on_binary, 1, 26],
+                  [:compile_error, 1, 31], [:on_regexp_literal, 1, 31]], events
+  end
+
   def test_regexp_new
     thru_regexp_new = false
     parse('//', :on_regexp_new) {thru_regexp_new = true}

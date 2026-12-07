@@ -14224,9 +14224,7 @@ p3_regexp(struct parser_params *p, pm_node_t *node, bool captures)
     const char *name = rb_enc_name(p->enc);
     q->parser->encoding = pm_encoding_find((const uint8_t *)name, (const uint8_t *)name + strlen(name));
     pm_token_type_t previous = q->parser->current.type;
-#ifndef RIPPER
     const pm_list_node_t *last_error = q->parser->error_list.tail;
-#endif
     q->parser->current.type = captures ? PM_TOKEN_EQUAL_TILDE : PM_TOKEN_EOF;
     q->parser->regexp_match = NULL;
 #ifdef RIPPER
@@ -14264,11 +14262,9 @@ p3_regexp(struct parser_params *p, pm_node_t *node, bool captures)
     }
     q->parser->current.type = previous;
     const pm_list_node_t *error = q->parser->error_list.head;
-#ifndef RIPPER
     if (last_error) error = last_error->next;
     /* Literal construction has already reported an invalid regexp. */
     if (captures && error) return NULL;
-#endif
     if (error)
         parse3_compile_error(p, "%s", pm_diagnostic_message((const pm_diagnostic_t *)error));
     return q->parser->regexp_match;
