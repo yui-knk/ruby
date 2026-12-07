@@ -1286,7 +1286,7 @@ static void dyna_pop(struct parser_params *p, const struct vtable *lvargs);
 static int dyna_in_block(struct parser_params *p);
 #define dyna_var(p, id) local_var(p, id)
 static int dvar_defined(struct parser_params *p, ID id);
-static int dvar_defined_ref(struct parser_params *p, ID id, ID **vidrefp);
+static int dvar_defined_ref(struct parser_params *p, ID id, ID **vidrefp, uint32_t *depth);
 static int dvar_curr(struct parser_params *p, ID id);
 
 static int lvar_defined(struct parser_params *p, ID id);
@@ -10754,7 +10754,7 @@ new_bv(struct parser_params *p, ID name)
     if (!shadowing_lvar_0(p, name)) return;
     dyna_var(p, name);
     ID *vidp = 0;
-    if (dvar_defined_ref(p, name, &vidp)) {
+    if (dvar_defined_ref(p, name, &vidp, NULL)) {
         if (vidp) *vidp |= LVAR_USED;
     }
 }
@@ -11639,7 +11639,7 @@ new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_nod
         const pm_constant_t *constant = pm_parser_constant_at(q->parser, pm_constant_id_index(name));
         ID id = rb_intern3((const char *)pm_constant_start(constant), pm_constant_length(constant), p->enc);
         ID *used = NULL;
-        if (dyna_in_block(p)) dvar_defined_ref(p, id, &used);
+        if (dyna_in_block(p)) dvar_defined_ref(p, id, &used, NULL);
         else local_id_ref(p, id, &used);
         if (used) *used |= LVAR_USED;
         if (conjunction) {
@@ -12105,7 +12105,7 @@ local_id_ref(struct parser_params *p, ID id, ID **vidrefp)
 }
 
 static int
-local_id_in_options(struct parser_params *p, ID id)
+local_id_in_options(struct parser_params *p, ID id, uint32_t *depth)
 {
     /* Numbered parameters belong to their block, including across eval. */
     if (NUMPARAM_ID_P(id)) return 0;
@@ -12114,11 +12114,14 @@ local_id_in_options(struct parser_params *p, ID id)
         const char *name = rb_id2name(id);
         if (!name) return 0;
         size_t length = strlen(name);
-        for (size_t i = 0; i + 1 < options->scopes_count; i++) {
-            const pm_options_scope_t *scope = &options->scopes[i];
+        for (size_t level = 1; level < options->scopes_count; level++) {
+            const pm_options_scope_t *scope = &options->scopes[options->scopes_count - 1 - level];
             for (size_t j = 0; j < scope->locals_count; j++) {
                 if (pm_string_length(&scope->locals[j]) == length &&
-                    memcmp(pm_string_source(&scope->locals[j]), name, length) == 0) return 1;
+                    memcmp(pm_string_source(&scope->locals[j]), name, length) == 0) {
+                    if (depth) *depth += (uint32_t)level;
+                    return 1;
+                }
             }
         }
     }
@@ -12128,7 +12131,7 @@ local_id_in_options(struct parser_params *p, ID id)
 static int
 local_id(struct parser_params *p, ID id)
 {
-    return local_id_ref(p, id, NULL) || local_id_in_options(p, id);
+    return local_id_ref(p, id, NULL) || local_id_in_options(p, id, NULL);
 }
 
 static int
@@ -12296,7 +12299,7 @@ dyna_in_block(struct parser_params *p)
 
 
 static int
-dvar_defined_ref(struct parser_params *p, ID id, ID **vidrefp)
+dvar_defined_ref(struct parser_params *p, ID id, ID **vidrefp, uint32_t *depth)
 {
     struct vtable *vars, *args, *used;
     int i;
@@ -12313,6 +12316,8 @@ dvar_defined_ref(struct parser_params *p, ID id, ID **vidrefp)
             if (used && vidrefp) *vidrefp = &used->tbl[i-1];
             return 1;
         }
+        /* On a miss, leave the depth at the outermost parser scope. */
+        if (depth && !DVARS_TERMINAL_P(vars->prev)) (*depth)++;
         args = args->prev;
         vars = vars->prev;
         if (!vidrefp) used = 0;
@@ -12329,7 +12334,7 @@ dvar_defined_ref(struct parser_params *p, ID id, ID **vidrefp)
 static int
 dvar_defined(struct parser_params *p, ID id)
 {
-    return dvar_defined_ref(p, id, NULL);
+    return dvar_defined_ref(p, id, NULL, NULL);
 }
 
 static int
@@ -13279,12 +13284,13 @@ gettable(struct parser_params *p, ID id, const YYLTYPE *location)
       }
     }
     int type = id_type(id);
-    if (type == ID_LOCAL) {
+    uint32_t depth = 0;
+    if (type == ID_LOCAL || type == ID_INTERNAL) {
         ID *used = 0;
-        if (dyna_in_block(p) && dvar_defined_ref(p, id, &used)) {
+        if (dyna_in_block(p) && dvar_defined_ref(p, id, &used, &depth)) {
             if (NUMPARAM_ID_P(id) && (numparam_nested_p(p) || it_used_p(p))) return 0;
         }
-        else if (!local_id_ref(p, id, &used) && !local_id_in_options(p, id)) {
+        else if (!local_id_ref(p, id, &used) && !local_id_in_options(p, id, &depth)) {
             if (dyna_in_block(p) && NUMPARAM_ID_P(id) &&
                 parser_numbered_param(p, NUMPARAM_ID_TO_IDX(id))) {
                 if (numparam_nested_p(p) || it_used_p(p)) return 0;
@@ -13309,11 +13315,9 @@ gettable(struct parser_params *p, ID id, const YYLTYPE *location)
             }
             return NEW_VCALL(id, location);
         }
-        if (used) *used |= LVAR_USED;
+        if (used && type == ID_LOCAL) *used |= LVAR_USED;
     }
-    else if (type == ID_INTERNAL && !lvar_defined(p, id))
-        return NEW_VCALL(id, location);
-    return p3_reference(p, id, type, false, 0, loc);
+    return p3_reference(p, id, type, false, depth, loc);
 }
 
 static pm_node_t *
@@ -13347,6 +13351,7 @@ p3_reference(struct parser_params *p, ID id, int type, bool target, uint32_t dep
         }
         pm_local_variable_read_node_t *n = NEW_PM_NODE(local_variable_read, LOCAL_VARIABLE_READ, loc);
         n->name = name;
+        n->depth = depth;
         return &n->base;
       }
     }
@@ -14104,6 +14109,7 @@ struct p3_scope {
     struct parse3_data *data;
     struct p3_scope *outer;
     pm_constant_id_list_t *locals;
+    bool in_parameter_default;
 };
 static pm_constant_id_list_t *
 p3_scope_locals(pm_node_t *node)
@@ -14285,12 +14291,20 @@ p3_resolve(const pm_node_t *raw, void *data)
     pm_constant_id_list_t *locals = p3_scope_locals(node);
     if (locals) {
         bool block = node->type == PM_BLOCK_NODE || node->type == PM_LAMBDA_NODE;
-        struct p3_scope child = {scope->data, block ? scope : NULL, locals};
+        struct p3_scope child = {scope->data, block ? scope : NULL, locals, block && scope->in_parameter_default};
         p3_visit_outer(node, p3_resolve, scope);
         p3_visit_inner(node, p3_collect, &child);
         p3_visit_inner(node, p3_resolve, &child);
         return PM_VISIT_SKIP;
     }
+    if (node->type == PM_OPTIONAL_PARAMETER_NODE || node->type == PM_OPTIONAL_KEYWORD_PARAMETER_NODE) {
+        /* Later parameters and block locals may shadow names in this default. */
+        struct p3_scope defaults = *scope;
+        defaults.in_parameter_default = true;
+        pm_visit_child_nodes(node, p3_resolve, &defaults);
+        return PM_VISIT_SKIP;
+    }
+    if (node->type == PM_LOCAL_VARIABLE_READ_NODE && !scope->in_parameter_default) return PM_VISIT_SKIP;
     bool parameter;
     uint32_t *depth;
     pm_constant_id_t name = p3_local_name(node, &parameter, &depth);
@@ -14575,7 +14589,7 @@ mark_lvar_used(struct parser_params *p, const pm_local_variable_write_node_t *no
         return;
 
     ID *used = NULL;
-    if (!dyna_in_block(p) || !dvar_defined_ref(p, id, &used))
+    if (!dyna_in_block(p) || !dvar_defined_ref(p, id, &used, NULL))
         local_id_ref(p, id, &used);
     if (used) *used |= LVAR_USED;
 }
