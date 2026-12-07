@@ -2314,21 +2314,21 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                     {
                         endless_method_name(p, $head->name, &@head);
                         restore_defun(p, $head);
+                    /*% ripper: bodystmt!($:bodystmt, Qnil, Qnil, Qnil) %*/
+                    /*% ripper: def!($:head, $:args, $:$) %*/
                         local_pop(p);
                         $$ = new_bodystmt(p, $bodystmt, NULL, NULL, NULL, &@$, NULL);
                         $$ = NEW_DEFN($head, $args, $$, true, &@$, &@3);
-                    /*% ripper: bodystmt!($:bodystmt, Qnil, Qnil, Qnil) %*/
-                    /*% ripper: def!($:head, $:args, $:$) %*/
                     }
                 | defs_head[head] f_opt_paren_args[args] '=' bodystmt
                     {
                         endless_method_name(p, $head->name, &@head);
                         restore_defun(p, $head);
+                    /*% ripper: bodystmt!($:bodystmt, Qnil, Qnil, Qnil) %*/
+                    /*% ripper: defs!(*$:head[0..2], $:args, $:$) %*/
                         local_pop(p);
                         $$ = new_bodystmt(p, $bodystmt, NULL, NULL, NULL, &@$, NULL);
                         $$ = NEW_DEFS($head, $args, $$, true, &@$, &@3);
-                    /*% ripper: bodystmt!($:bodystmt, Qnil, Qnil, Qnil) %*/
-                    /*% ripper: defs!(*$:head[0..2], $:args, $:$) %*/
                     }
                 ;
 
@@ -3091,14 +3091,14 @@ mlhs_node	: user_or_keyword_variable
                     }
                 | primary_value tCOLON2 tCONSTANT
                     {
-                        $$ = NEW_COLON2(P3_CONST_PATH_FIELD, $1, $3, &@$, &@2, &@3);
                     /*% ripper: const_path_field!($:1, $:3) %*/
+                        $$ = NEW_COLON2(P3_CONST_PATH_FIELD, $1, $3, &@$, &@2, &@3);
                         $$ = const_decl(p, $$, &@$);
                     }
                 | tCOLON3 tCONSTANT
                     {
-                        $$ = NEW_COLON3(P3_TOP_CONST_FIELD, $2, &@$, &@1, &@2);
                     /*% ripper: top_const_field!($:2) %*/
+                        $$ = NEW_COLON3(P3_TOP_CONST_FIELD, $2, &@$, &@1, &@2);
                         $$ = const_decl(p, $$, &@$);
                     }
                 | backref
@@ -3131,14 +3131,14 @@ lhs		: user_or_keyword_variable
                     }
                 | primary_value tCOLON2 tCONSTANT
                     {
-                        $$ = NEW_COLON2(P3_CONST_PATH_FIELD, $1, $3, &@$, &@2, &@3);
                     /*% ripper: const_path_field!($:1, $:3) %*/
+                        $$ = NEW_COLON2(P3_CONST_PATH_FIELD, $1, $3, &@$, &@2, &@3);
                         $$ = const_decl(p, $$, &@$);
                     }
                 | tCOLON3 tCONSTANT
                     {
-                        $$ = NEW_COLON3(P3_TOP_CONST_FIELD, $2, &@$, &@1, &@2);
                     /*% ripper: top_const_field!($:2) %*/
+                        $$ = NEW_COLON3(P3_TOP_CONST_FIELD, $2, &@$, &@1, &@2);
                         $$ = const_decl(p, $$, &@$);
                     }
                 | backref
@@ -3884,12 +3884,12 @@ primary		: inline_primary
                         inheritance_operator_loc.length = 1;
                     }
                     $$ = NEW_CLASS($cpath, $bodystmt, $superclass, &@$, &@k_class, &inheritance_operator_loc, &@k_end);
+                /*% ripper: class!($:cpath, $:superclass, $:bodystmt) %*/
                     local_pop(p);
                     p->ctxt.in_class = $k_class.in_class;
                     p->ctxt.cant_return = $k_class.cant_return;
                     p->ctxt.shareable_constant_value = $k_class.shareable_constant_value;
                     p->ctxt.in_rescue = $k_class.in_rescue;
-                /*% ripper: class!($:cpath, $:superclass, $:bodystmt) %*/
                 }
             | k_class tLSHFT {p->ctxt.in_rescue = $k_class.in_rescue;} expr_value
                 {
@@ -3901,13 +3901,13 @@ primary		: inline_primary
               k_end
                 {
                     $$ = NEW_SCLASS($expr_value, $bodystmt, &@$, &@k_class, &@tLSHFT, &@k_end);
+                /*% ripper: sclass!($:expr_value, $:bodystmt) %*/
                     local_pop(p);
                     p->ctxt.in_def = $k_class.in_def;
                     p->ctxt.in_class = $k_class.in_class;
                     p->ctxt.cant_return = $k_class.cant_return;
                     p->ctxt.shareable_constant_value = $k_class.shareable_constant_value;
                     p->ctxt.in_rescue = $k_class.in_rescue;
-                /*% ripper: sclass!($:expr_value, $:bodystmt) %*/
                 }
             | k_module cpath
                 {
@@ -3917,12 +3917,12 @@ primary		: inline_primary
               k_end
                 {
                     $$ = NEW_MODULE($cpath, $bodystmt, &@$, &@k_module, &@k_end);
+                /*% ripper: module!($:cpath, $:bodystmt) %*/
                     local_pop(p);
                     p->ctxt.in_class = $k_module.in_class;
                     p->ctxt.cant_return = $k_module.cant_return;
                     p->ctxt.shareable_constant_value = $k_module.shareable_constant_value;
                     p->ctxt.in_rescue = $k_module.in_rescue;
-                /*% ripper: module!($:cpath, $:bodystmt) %*/
                 }
             | defn_head[head]
               f_arglist[args]
@@ -3933,9 +3933,9 @@ primary		: inline_primary
               k_end
                 {
                     restore_defun(p, $head);
+                /*% ripper: def!($:head, $:args, $:bodystmt) %*/
                     local_pop(p);
                     $$ = NEW_DEFN($head, $args, $bodystmt, false, &@$, &@k_end);
-                /*% ripper: def!($:head, $:args, $:bodystmt) %*/
                 }
             | defs_head[head]
               f_arglist[args]
@@ -3946,9 +3946,9 @@ primary		: inline_primary
               k_end
                 {
                     restore_defun(p, $head);
+                /*% ripper: defs!(*$:head[0..2], $:args, $:bodystmt) %*/
                     local_pop(p);
                     $$ = NEW_DEFS($head, $args, $bodystmt, false, &@$, &@k_end);
-                /*% ripper: defs!(*$:head[0..2], $:args, $:bodystmt) %*/
                 }
             | keyword_break[kw]
                 {
@@ -4253,9 +4253,9 @@ f_margs		: mlhs_items(f_marg)
 
 f_rest_marg	: tSTAR f_norm_arg
                     {
+                    /*% ripper: $:2 %*/
                         arg_var(p, $2);
                         $$ = NEW_SPLAT(new_required_arg(p, $2, &@2), &@$, &@1);
-                    /*% ripper: $:2 %*/
                     }
                 | tSTAR
                     {
@@ -4392,8 +4392,8 @@ lambda		: tLAMBDA[lpar]
                         restore_block_exit(p, $allow_exits);
                         CMDARG_POP();
                         $$ = new_lambda(p, $args, $body, &@$, &@lpar);
-                        dyna_pop(p, $dyna);
                     /*% ripper: lambda!($:args, $:body) %*/
+                        dyna_pop(p, $dyna);
                     }
                 ;
 
@@ -4536,9 +4536,9 @@ brace_body	: {$$ = dyna_push(p);}[dyna]<vars>
                   opt_block_param_def[args] compstmt(stmts)
                     {
                         $$ = NEW_ITER(P3_BRACE_BLOCK, $args, $compstmt, &@$);
-                        dyna_pop(p, $dyna);
                     /*% ripper: brace_block!($:args, $:compstmt) %*/
                         restore_block_exit(p, $allow_exits);
+                        dyna_pop(p, $dyna);
                     }
                 ;
 
@@ -4550,10 +4550,10 @@ do_body 	:   {
                   opt_block_param_def[args] bodystmt
                     {
                         $$ = NEW_ITER(P3_DO_BLOCK, $args, $bodystmt, &@$);
-                        CMDARG_POP();
-                        dyna_pop(p, $dyna);
                     /*% ripper: do_block!($:args, $:bodystmt) %*/
+                        CMDARG_POP();
                         restore_block_exit(p, $allow_exits);
+                        dyna_pop(p, $dyna);
                     }
                 ;
 
@@ -4881,8 +4881,8 @@ p_find		: p_rest ',' p_args_post ',' p_rest
 p_rest		: tSTAR tIDENTIFIER
                     {
                         error_duplicate_pattern_variable(p, $2, &@2);
-                        $$ = NEW_SPLAT(assignable(p, $2, &@2), &@$, &@1);
                     /*% ripper: var_field!($:2) %*/
+                        $$ = NEW_SPLAT(assignable(p, $2, &@2), &@$, &@1);
                     }
                 | tSTAR
                     {
@@ -5687,8 +5687,8 @@ f_label 	: tLABEL
                             /*% ripper[error]: param_error!(?e, $:1) %*/
                         }
                         arg_var(p, $1);
-                        p->ctxt.in_argdef = 0;
                         /*% ripper: $:1 %*/
+                        p->ctxt.in_argdef = 0;
                     }
                 ;
 
