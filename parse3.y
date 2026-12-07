@@ -249,7 +249,6 @@ static pm_node_t *p3_multi_target(struct parse3_data *q, p3_value_t values, pm_l
 static pm_node_t *p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location_t loc, pm_location_t op);
 static pm_call_node_t *p3_call(struct parse3_data *q, pm_node_t *receiver, ID name, p3_value_t args, pm_location_t loc);
 static pm_node_t *p3_expression(struct parse3_data *q, p3_value_t value);
-static pm_node_list_t p3_parameters_list(struct parse3_data *q, p3_value_t value);
 static void p3_string_bounds(struct parse3_data *q, pm_node_t *node, pm_location_t *opening, pm_location_t *closing);
 static void cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool top);
 static pm_node_t *p3_shareable(struct parser_params *p, pm_node_t *node, enum rb_parser_shareability shareability);
@@ -11132,12 +11131,12 @@ new_args(struct parser_params *p, struct p3_sequence *pre, struct p3_sequence *o
     struct parse3_data *q = p->prism;
     pm_parameters_node_t *node = tail ? tail : new_args_tail(p, NULL, NULL, NULL, location);
     node->base.location = *location;
-    node->requireds = p3_parameters_list(q, p3_from_sequence(pre));
+    node->requireds = p3_list(q, p3_from_sequence(pre));
     node->optionals = p3_list(q, p3_from_sequence(opt));
     if (rest && node->keyword_rest && node->keyword_rest->type == PM_FORWARDING_PARAMETER_NODE)
         compile_error(p, "... after rest argument");
     node->rest = rest;
-    node->posts = p3_parameters_list(q, p3_from_sequence(post));
+    node->posts = p3_list(q, p3_from_sequence(post));
     return node;
 }
 
@@ -13363,7 +13362,6 @@ p3_reference(struct parser_params *p, ID id, int type, bool target, uint32_t dep
     }
 }
 
-static pm_node_t *p3_parameter(struct parse3_data *q, p3_value_t value);
 static void
 p3_target_elements(struct parse3_data *q, p3_value_t value, pm_node_list_t *list)
 {
@@ -13373,8 +13371,6 @@ p3_target_elements(struct parse3_data *q, p3_value_t value, pm_node_list_t *list
     }
     else {
         pm_node_t *node = p3_node(value);
-        if (!node)
-            node = p3_parameter(q, value);
         if (node)
             pm_node_list_append(q->arena, list, node);
     }
@@ -13535,62 +13531,6 @@ p3_as_node(struct parser_params *p, p3_value_t value)
     if (p3_sequence_p(value))
         return p3_expression(p->prism, value);
     return NULL;
-}
-
-
-static pm_node_t *
-p3_parameter_node(struct parse3_data *q, pm_node_t *node)
-{
-    if (!node)
-        return NULL;
-    if (node->type == PM_LOCAL_VARIABLE_READ_NODE || node->type == PM_LOCAL_VARIABLE_TARGET_NODE) {
-        pm_constant_id_t name = node->type == PM_LOCAL_VARIABLE_READ_NODE
-                                    ? ((pm_local_variable_read_node_t *)node)->name
-                                    : ((pm_local_variable_target_node_t *)node)->name;
-        pm_required_parameter_node_t *parameter = NEW_PM_NODE(required_parameter, REQUIRED_PARAMETER, node->location);
-        parameter->name = name;
-        return &parameter->base;
-    }
-    if (node->type == PM_MULTI_TARGET_NODE) {
-        pm_multi_target_node_t *target = (pm_multi_target_node_t *)node;
-        for (uint32_t i = 0; i < target->lefts.size; i++)
-            target->lefts.nodes[i] = p3_parameter_node(q, target->lefts.nodes[i]);
-        for (uint32_t i = 0; i < target->rights.size; i++)
-            target->rights.nodes[i] = p3_parameter_node(q, target->rights.nodes[i]);
-        target->rest = p3_parameter_node(q, target->rest);
-    }
-    else if (node->type == PM_SPLAT_NODE)
-        ((pm_splat_node_t *)node)->expression = p3_parameter_node(q, ((pm_splat_node_t *)node)->expression);
-    return node;
-}
-
-static pm_node_t *
-p3_parameter(struct parse3_data *q, p3_value_t value)
-{
-    if (p3_node(value))
-        return p3_parameter_node(q, p3_node(value));
-    if (p3_sequence_p(value))
-        return p3_parameter_node(q, p3_multi_target(q, value, p3_vloc(value)));
-    return NULL;
-}
-
-static pm_node_list_t
-p3_parameters_list(struct parse3_data *q, p3_value_t value)
-{
-    pm_node_list_t list = {0};
-    if (p3_sequence_p(value)) {
-        for (long i = 0; i < p3_sequence_size(value); i++) {
-            pm_node_t *n = p3_parameter(q, p3_sequence_at(value, i));
-            if (n)
-                pm_node_list_append(q->arena, &list, n);
-        }
-    }
-    else {
-        pm_node_t *n = p3_parameter(q, value);
-        if (n)
-            pm_node_list_append(q->arena, &list, n);
-    }
-    return list;
 }
 
 static void
