@@ -138,6 +138,14 @@ class TestParse3 < Test::Unit::TestCase
     end
   end
 
+  def test_plain_begin_in_condition
+    assert_in_out_err(['--parser=parse3.y', '-cw'], "if ((begin 1 end)..2); end\n",
+                      ['Syntax OK'], ['-:1: warning: literal in flip-flop',
+                                      '-:1: warning: integer literal in flip-flop'], success: true)
+    assert_in_out_err(['--parser=parse3.y', '-e', '$_ = "miss"; puts :hit if begin /x/ end; puts :done'],
+                      '', ['done'], [], success: true)
+  end
+
   def test_match_and_capture_operators
     ['/(?<x>a)/ =~ s; x', 's =~ /(?<x>a)/', '/(?<x>a)/ !~ s',
      'case x; in Integer => n; n; end',
