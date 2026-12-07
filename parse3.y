@@ -14282,7 +14282,7 @@ p3_match_write(struct parser_params *p, pm_call_node_t *call, const pm_regexp_ma
     for (size_t i = 0; i < match->size; i++) {
         const pm_regexp_capture_t *capture = &match->captures[i];
         p3_value_t name = p3_text_new(q, (const char *)capture->name, capture->length);
-        ID id, *used;
+        ID id;
         pm_constant_id_t constant;
         bool duplicate, declaration;
         pm_local_variable_target_node_t *target;
@@ -14303,10 +14303,6 @@ p3_match_write(struct parser_params *p, pm_call_node_t *call, const pm_regexp_ma
             continue;
         declaration = !lvar_defined(p, id);
         if (declaration) local_var(p, id);
-        used = NULL;
-        if (dyna_in_block(p)) dvar_defined_ref(p, id, &used);
-        else local_id_ref(p, id, &used);
-        if (used) *used |= LVAR_USED;
         target = NEW_PM_NODE(local_variable_target, LOCAL_VARIABLE_TARGET, capture->location);
         target->name = constant;
         target->depth = declaration ? UINT32_MAX : 0;

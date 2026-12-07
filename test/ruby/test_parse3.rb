@@ -157,6 +157,16 @@ class TestParse3 < Test::Unit::TestCase
                       '', ['[1, [1, 2]]'], [])
   end
 
+  def test_unused_named_regexp_capture
+    source = <<~'RUBY'
+      def unused; /(?<a>x)/ =~ "x"; nil; end
+      def used; /(?<a>x)/ =~ "x"; a; end
+      p used
+    RUBY
+    assert_in_out_err(['--parser=parse3.y', '-w'], source, ['"x"'],
+                      ['-:1: warning: assigned but unused variable - a'], success: true)
+  end
+
   def test_method_name_ids
     %w[| ^ & <=> == === =~ !~ > >= < <= != << >> + - * / % ** ! ~ !@ ~@ +@ -@ [] []= `
        nil true false self __FILE__ __LINE__ __ENCODING__ class def end do in BEGIN END].each do |name|
