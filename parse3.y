@@ -1274,6 +1274,7 @@ static void local_pop(struct parser_params *p);
 static void local_var(struct parser_params *p, ID id);
 static void arg_var(struct parser_params *p, ID id);
 static int  local_id(struct parser_params *p, ID id);
+static int  local_id_with_depth(struct parser_params *p, ID id, ID **used, uint32_t *depth);
 static int  local_id_ref(struct parser_params *p, ID id, ID **vidrefp);
 #define internal_id rb_parser_internal_id
 ID internal_id(struct parser_params*);
@@ -10661,15 +10662,14 @@ assignable0(struct parser_params *p, ID id, const char **err, uint32_t *depth)
                 return -1;
             }
             if (numparam_name(p, id)) return -1;
-            if (dvar_defined(p, id) || local_id(p, id)) return ID_LOCAL;
+            if (dvar_defined_ref(p, id, NULL, depth) || local_id_with_depth(p, id, NULL, depth)) return ID_LOCAL;
             dyna_var(p, id);
         }
         else {
-            if (local_id(p, id)) return ID_LOCAL;
+            if (local_id_with_depth(p, id, NULL, depth)) return ID_LOCAL;
             local_var(p, id);
         }
-        /* An outer declaration later in the source must not capture this local. */
-        *depth = UINT32_MAX;
+        *depth = 0;
         return ID_LOCAL;
       case ID_GLOBAL:
       case ID_INSTANCE:
@@ -12129,9 +12129,15 @@ local_id_in_options(struct parser_params *p, ID id, uint32_t *depth)
 }
 
 static int
+local_id_with_depth(struct parser_params *p, ID id, ID **used, uint32_t *depth)
+{
+    return local_id_ref(p, id, used) || local_id_in_options(p, id, depth);
+}
+
+static int
 local_id(struct parser_params *p, ID id)
 {
-    return local_id_ref(p, id, NULL) || local_id_in_options(p, id, NULL);
+    return local_id_with_depth(p, id, NULL, NULL);
 }
 
 static int
@@ -13290,7 +13296,7 @@ gettable(struct parser_params *p, ID id, const YYLTYPE *location)
         if (dyna_in_block(p) && dvar_defined_ref(p, id, &used, &depth)) {
             if (NUMPARAM_ID_P(id) && (numparam_nested_p(p) || it_used_p(p))) return 0;
         }
-        else if (!local_id_ref(p, id, &used) && !local_id_in_options(p, id, &depth)) {
+        else if (!local_id_with_depth(p, id, &used, &depth)) {
             if (dyna_in_block(p) && NUMPARAM_ID_P(id) &&
                 parser_numbered_param(p, NUMPARAM_ID_TO_IDX(id))) {
                 if (numparam_nested_p(p) || it_used_p(p)) return 0;
@@ -14270,16 +14276,9 @@ p3_collect(const pm_node_t *raw, void *data)
     bool parameter;
     uint32_t *depth;
     pm_constant_id_t name = p3_local_name(node, &parameter, &depth);
-    if (name && node->type != PM_LOCAL_VARIABLE_READ_NODE) {
-        bool inherited = false;
-        if (!parameter && (!depth || *depth != UINT32_MAX))
-            for (struct p3_scope *outer = scope->outer; outer; outer = outer->outer)
-                if (p3_has_local(outer->locals, name)) {
-                    inherited = true;
-                    break;
-                }
-        if (!inherited && !p3_has_local(scope->locals, name))
-            pm_constant_id_list_append(scope->data->arena, scope->locals, name);
+    if (name && node->type != PM_LOCAL_VARIABLE_READ_NODE && (parameter || *depth == 0) &&
+        !p3_has_local(scope->locals, name)) {
+        pm_constant_id_list_append(scope->data->arena, scope->locals, name);
     }
     return PM_VISIT_DESCEND;
 }
@@ -14304,11 +14303,12 @@ p3_resolve(const pm_node_t *raw, void *data)
         pm_visit_child_nodes(node, p3_resolve, &defaults);
         return PM_VISIT_SKIP;
     }
-    if (node->type == PM_LOCAL_VARIABLE_READ_NODE && !scope->in_parameter_default) return PM_VISIT_SKIP;
+    if (!scope->in_parameter_default) return PM_VISIT_DESCEND;
     bool parameter;
     uint32_t *depth;
     pm_constant_id_t name = p3_local_name(node, &parameter, &depth);
     if (depth && name) {
+        /* An eval local outside this AST keeps the depth found during parsing. */
         uint32_t level = 0;
         for (struct p3_scope *s = scope; s; s = s->outer, level++)
             if (p3_has_local(s->locals, name)) {
@@ -16647,23 +16647,7 @@ parse3_parse_body(VALUE owner)
     pm_node_t *root = q->result;
     pm_visit_node(root, p3_finalize, q);
     pm_visit_node(root, parse3_literal_flags, q);
-    struct p3_scope *outer = NULL;
-    for (size_t i = 0; i + 1 < options->scopes_count; i++) {
-        struct p3_scope *scope = pm_arena_zalloc(q->arena, sizeof(*scope), PRISM_ALIGNOF(struct p3_scope));
-        scope->data = q;
-        scope->outer = outer;
-        scope->locals = pm_arena_zalloc(q->arena, sizeof(*scope->locals), PRISM_ALIGNOF(pm_constant_id_list_t));
-        const pm_options_scope_t *input = &options->scopes[i];
-        for (size_t j = 0; j < input->locals_count; j++) {
-            const pm_string_t *name = &input->locals[j];
-            if (pm_string_length(name)) {
-                pm_constant_id_t id = pm_parser_constant_insert(q->parser, pm_string_source(name), pm_string_length(name));
-                pm_constant_id_list_append(q->arena, scope->locals, id);
-            }
-        }
-        outer = scope;
-    }
-    struct p3_scope top = {q, outer, &((pm_program_node_t *)root)->locals};
+    struct p3_scope top = {q, NULL, &((pm_program_node_t *)root)->locals};
     pm_visit_child_nodes(root, p3_collect, &top);
     pm_visit_child_nodes(root, p3_resolve, &top);
     if (q->parser->command_line & (PM_OPTIONS_COMMAND_LINE_N | PM_OPTIONS_COMMAND_LINE_P)) {
