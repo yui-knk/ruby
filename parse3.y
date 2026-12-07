@@ -1517,7 +1517,7 @@ endless_method_name(struct parser_params *p, ID mid, const YYLTYPE *loc)
         else { \
             p->ctxt.cant_return = 1; \
         } \
-        local_push(p, 0, true); \
+        local_push(p, 0, false); \
     } while (0)
 
 #ifdef RIPPER
@@ -3905,7 +3905,7 @@ primary		: inline_primary
                     p->ctxt.shareable_constant_value = $k_class.shareable_constant_value;
                     p->ctxt.in_rescue = $k_class.in_rescue;
                 }
-            | k_class tLSHFT {p->ctxt.in_rescue = $k_class.in_rescue;} expr_value
+            | k_class tLSHFT {p->ctxt = $k_class;} expr_value
                 {
                     p->ctxt.in_rescue = before_rescue;
                     begin_definition("", &@k_class, &@tLSHFT);
