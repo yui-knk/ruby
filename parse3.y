@@ -141,7 +141,6 @@ struct parse3_statements {
 struct p3_string_segment { uint32_t start, end, cooked_end; };
 struct p3_segment_list { struct p3_string_segment *values; uint32_t size, capacity; };
 struct p3_token_list { struct p3_token **values; uint32_t size, capacity; bool unordered; };
-struct p3_context;
 struct pattern_table { st_table *table; struct pattern_table *next; };
 struct case_labels {
     st_table *table;
@@ -188,7 +187,6 @@ struct parse3_data {
     struct p3_segment_list string_segments;
     pm_node_t *result;
     p3_value_t literal;
-    struct p3_context *contexts;
     struct pattern_table *pattern_tables;
     struct pattern_table *pattern_key_tables;
     struct p3_delimiter *delimiters;
@@ -508,7 +506,6 @@ struct lex_context {
     unsigned int in_alt_pattern: 1;
     unsigned int capture_in_pattern: 1;
 };
-struct p3_context { struct lex_context context; struct p3_context *previous; };
 struct block_exit {
     pm_node_t *node;
     YYLTYPE location;
@@ -634,6 +631,8 @@ struct local_vars {
     struct vtable *past;
 # endif
     struct local_vars *prev;
+    struct lex_context ctxt;
+    bool has_saved_ctxt;
 };
 
 
@@ -1224,7 +1223,7 @@ static VALUE formal_argument_error(struct parser_params *p, ID id);
 static ID shadowing_lvar(struct parser_params *p, ID name);
 static void new_bv(struct parser_params *p, ID name);
 
-static void local_push(struct parser_params *p, int toplevel_scope);
+static void local_push(struct parser_params *p, int toplevel_scope, bool save_ctxt);
 static void local_pop(struct parser_params *p);
 static void local_var(struct parser_params *p, ID id);
 static void arg_var(struct parser_params *p, ID id);
@@ -1466,6 +1465,12 @@ next_rescue_context(struct lex_context *next, const struct lex_context *outer, e
 static void
 restore_defun(struct parser_params *p, struct def_head *head)
 {
+    /* See: def_name action */
+    struct lex_context ctxt = head->ctxt;
+    p->ctxt.in_def = ctxt.in_def;
+    p->ctxt.shareable_constant_value = ctxt.shareable_constant_value;
+    p->ctxt.in_rescue = ctxt.in_rescue;
+    p->ctxt.cant_return = ctxt.cant_return;
     clear_block_exit(p, true);
     restore_block_exit(p, head->exits);
 }
@@ -1503,7 +1508,7 @@ endless_method_name(struct parser_params *p, ID mid, const YYLTYPE *loc)
         else { \
             p->ctxt.cant_return = 1; \
         } \
-        local_push(p, 0); \
+        local_push(p, 0, true); \
     } while (0)
 
 #ifdef RIPPER
@@ -2314,21 +2319,21 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                     {
                         endless_method_name(p, $head->name, &@head);
                         restore_defun(p, $head);
+                        $$ = new_bodystmt(p, $bodystmt, NULL, NULL, NULL, &@$, NULL);
+                        $$ = NEW_DEFN($head, $args, $$, true, &@$, &@3);
                     /*% ripper: bodystmt!($:bodystmt, Qnil, Qnil, Qnil) %*/
                     /*% ripper: def!($:head, $:args, $:$) %*/
                         local_pop(p);
-                        $$ = new_bodystmt(p, $bodystmt, NULL, NULL, NULL, &@$, NULL);
-                        $$ = NEW_DEFN($head, $args, $$, true, &@$, &@3);
                     }
                 | defs_head[head] f_opt_paren_args[args] '=' bodystmt
                     {
                         endless_method_name(p, $head->name, &@head);
                         restore_defun(p, $head);
+                        $$ = new_bodystmt(p, $bodystmt, NULL, NULL, NULL, &@$, NULL);
+                        $$ = NEW_DEFS($head, $args, $$, true, &@$, &@3);
                     /*% ripper: bodystmt!($:bodystmt, Qnil, Qnil, Qnil) %*/
                     /*% ripper: defs!(*$:head[0..2], $:args, $:$) %*/
                         local_pop(p);
-                        $$ = new_bodystmt(p, $bodystmt, NULL, NULL, NULL, &@$, NULL);
-                        $$ = NEW_DEFS($head, $args, $$, true, &@$, &@3);
                     }
                 ;
 
@@ -2521,7 +2526,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %%
 program		:  {
                         SET_LEX_STATE(EXPR_BEG);
-                        local_push(p, ifndef_ripper(1)+0);
+                        local_push(p, ifndef_ripper(1)+0, true);
                         /* jumps are possible in the top-level loop. */
                         if (!ifndef_ripper((p->prism->parser->command_line & (PM_OPTIONS_COMMAND_LINE_N | PM_OPTIONS_COMMAND_LINE_P))) + 0)
                             init_block_exit(p);
@@ -2826,7 +2831,7 @@ expr		: command_call
 def_name	: fname
                     {
                         numparam_name(p, $fname);
-                        local_push(p, 0);
+                        local_push(p, 0, false);
                         p->ctxt.in_def = 1;
                         p->ctxt.in_rescue = before_rescue;
                         p->ctxt.cant_return = 0;
@@ -3933,9 +3938,9 @@ primary		: inline_primary
               k_end
                 {
                     restore_defun(p, $head);
+                    $$ = NEW_DEFN($head, $args, $bodystmt, false, &@$, &@k_end);
                 /*% ripper: def!($:head, $:args, $:bodystmt) %*/
                     local_pop(p);
-                    $$ = NEW_DEFN($head, $args, $bodystmt, false, &@$, &@k_end);
                 }
             | defs_head[head]
               f_arglist[args]
@@ -3946,9 +3951,9 @@ primary		: inline_primary
               k_end
                 {
                     restore_defun(p, $head);
+                    $$ = NEW_DEFS($head, $args, $bodystmt, false, &@$, &@k_end);
                 /*% ripper: defs!(*$:head[0..2], $:args, $:bodystmt) %*/
                     local_pop(p);
-                    $$ = NEW_DEFS($head, $args, $bodystmt, false, &@$, &@k_end);
                 }
             | keyword_break[kw]
                 {
@@ -11767,12 +11772,8 @@ warn_unused_var(struct parser_params *p, struct local_vars *local)
 }
 
 static void
-local_push(struct parser_params *p, int toplevel_scope)
+local_push(struct parser_params *p, int toplevel_scope, bool save_ctxt)
 {
-    struct p3_context *saved = PM_ARENA_ALLOC(p->prism->arena, struct p3_context);
-    saved->context = p->ctxt;
-    saved->previous = p->prism->contexts;
-    p->prism->contexts = saved;
     struct local_vars *local;
     int inherits_dvars = toplevel_scope && compile_for_eval;
     int warn_unused_vars = RTEST(ruby_verbose);
@@ -11782,6 +11783,8 @@ local_push(struct parser_params *p, int toplevel_scope)
 #endif
 
     local = ALLOC(struct local_vars);
+    local->has_saved_ctxt = save_ctxt;
+    if (save_ctxt) local->ctxt = p->ctxt;
     local->prev = p->lvtbl;
     local->args = vtable_alloc(0);
     local->vars = vtable_alloc(inherits_dvars ? DVARS_INHERIT : DVARS_TOPSCOPE);
@@ -11823,12 +11826,10 @@ local_free(struct parser_params *p, struct local_vars *local)
 static void
 local_pop(struct parser_params *p)
 {
-    struct p3_context *saved = p->prism->contexts;
-    if (saved) {
-        p->ctxt = saved->context;
-        p->prism->contexts = saved->previous;
-    }
     struct local_vars *local = p->lvtbl->prev;
+    if (p->lvtbl->has_saved_ctxt) {
+        p->ctxt = p->lvtbl->ctxt;
+    }
     if (p->lvtbl->used) {
         warn_unused_var(p, p->lvtbl);
     }
@@ -15734,7 +15735,6 @@ new_defn(struct parser_params *p, struct def_head *head, pm_parameters_node_t *p
     struct parse3_data *q = p->prism;
     pm_location_t loc = *location;
     pm_def_node_t *node = NEW_PM_NODE(def, DEF, loc);
-    p->ctxt.in_argdef = head->ctxt.in_argdef;
     node->receiver = head->receiver;
     node->name = p3_name(q, head->name);
     node->name_loc = head->name_loc;
