@@ -138,6 +138,13 @@ struct parse3_statements {
     pm_scratch_node_list_t body;
     bool trailing_semicolon;
 };
+#ifdef RIPPER
+struct p3_ripper_regexp {
+    pm_string_node_t node;
+    /* Keep the encoding index and mode for combinations such as /un. */
+    int options;
+};
+#endif
 struct p3_string_segment { uint32_t start, end, cooked_end; };
 struct p3_segment_list { struct p3_string_segment *values; uint32_t size, capacity; };
 struct p3_token_list { struct p3_token **values; uint32_t size, capacity; bool unordered; };
@@ -10172,12 +10179,58 @@ command_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *blo
     return call;
 }
 
+#ifdef RIPPER
+static VALUE
+ripper_regexp_value(struct parser_params *p, const struct p3_ripper_regexp *regexp)
+{
+    int options = regexp->options;
+    rb_encoding *enc = p->enc;
+    rb_encoding *option_enc = 0;
+
+    switch (RE_OPTION_ENCODING_IDX(options)) {
+      case 'e':
+        option_enc = rb_enc_find("EUC-JP");
+        break;
+      case 's':
+        option_enc = rb_enc_find("Windows-31J");
+        break;
+      case 'u':
+        option_enc = rb_utf8_encoding();
+        break;
+      default:
+        if (RE_OPTION_ENCODING_NONE(options)) option_enc = rb_ascii8bit_encoding();
+        else if (rb_is_usascii_enc(enc)) enc = rb_ascii8bit_encoding();
+        break;
+    }
+
+    const pm_string_t *unescaped = &regexp->node.unescaped;
+    rb_parser_string_t string = {
+        .ptr = (char *)pm_string_source(unescaped),
+        .len = pm_string_length(unescaped),
+        .enc = enc,
+    };
+    if (option_enc && (string.len == 0 || rb_parser_is_ascii_string(p, &string))) {
+        rb_parser_string_set_encoding(&string, option_enc);
+    }
+
+    /* Use the same exported compiler entry point as parse.y's Ripper. */
+    rb_node_regx_t node = { .string = &string, .options = options & RE_OPTION_MASK };
+    return rb_node_regx_string_val(&node.node);
+}
+#endif
+
 static pm_node_t*
 match_op(struct parser_params *p, pm_node_t *node1, pm_node_t *node2, const YYLTYPE *op_loc, const YYLTYPE *loc)
 {
     pm_call_node_t *call;
 
     call = (pm_call_node_t *)call_bin_op(p, node1, idEqTilde, node2, op_loc, loc);
+#ifdef RIPPER
+    if (node1->type == PM_REGULAR_EXPRESSION_NODE &&
+        NIL_P(ripper_regexp_value(p, (const struct p3_ripper_regexp *)node1))) {
+        return &call->base;
+    }
+#endif
     switch (node1->type) {
       case PM_INTERPOLATED_REGULAR_EXPRESSION_NODE:
       case PM_REGULAR_EXPRESSION_NODE:
@@ -15329,7 +15382,18 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
                 pm_string_init(&value, bytes, size);
             }
         }
-        pm_string_node_t *n = NEW_PM_NODE(string, STRING, loc);
+        pm_string_node_t *n;
+#ifdef RIPPER
+        if (kind == P3_REGEXP_LITERAL) {
+            struct p3_ripper_regexp *regexp = (struct p3_ripper_regexp *)p3_alloc(q, PM_STRING_NODE, sizeof(*regexp), loc);
+            regexp->options = options;
+            n = &regexp->node;
+        }
+        else
+#endif
+        {
+            n = NEW_PM_NODE(string, STRING, loc);
+        }
         n->opening_loc = opening;
         n->closing_loc = closing;
         n->content_loc = content;

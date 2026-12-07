@@ -1292,6 +1292,27 @@ class TestRipper::ParserEvents < Test::Unit::TestCase
                   [:compile_error, 1, 31], [:on_regexp_literal, 1, 31]], events
   end
 
+  def test_invalid_regexp_match_keeps_error
+    assert_in_out_err(["-r#{File.join(__dir__, "dummyparser")}"], <<~'RUBY') do |out, err, status|
+      parser = TestRipper::DummyParser.new("/(?<a>x)[z-a]/ =~ 'x'; a\n")
+      parser.hook(:compile_error, :on_binary, :on_vcall, :on_program) do |event, *|
+        p [event, parser.lineno, parser.column, $!&.class]
+      end
+      begin
+        parser.parse
+        p [:returned, parser.error?, $!.class]
+      rescue RegexpError
+        p :raised
+      end
+    RUBY
+      assert_equal ["[:compile_error, 1, 14, nil]", "[:on_binary, 1, 22, RegexpError]",
+                    "[:on_vcall, 1, 25, RegexpError]", "[:on_program, 1, 25, RegexpError]",
+                    "[:returned, true, RegexpError]"], out
+      assert_match(/empty range in char class: .* \(RegexpError\)/, err.join("\n"))
+      assert_equal 1, status.exitstatus
+    end
+  end
+
   def test_regexp_new
     thru_regexp_new = false
     parse('//', :on_regexp_new) {thru_regexp_new = true}
