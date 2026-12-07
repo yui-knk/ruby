@@ -14100,6 +14100,12 @@ cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool top)
       case PM_PARENTHESES_NODE:
         cond0(p, ((pm_parentheses_node_t *)node)->body, type, top);
         break;
+      case PM_BEGIN_NODE: {
+        pm_begin_node_t *begin = (pm_begin_node_t *)node;
+        if (!begin->rescue_clause && !begin->else_clause && !begin->ensure_clause)
+            cond0(p, (pm_node_t *)begin->statements, type, top);
+        break;
+      }
 
       case PM_INTERPOLATED_STRING_NODE:
       case PM_STRING_NODE:
@@ -14118,9 +14124,10 @@ cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool top)
         break;
 
       case PM_STATEMENTS_NODE: {
-        pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
+        pm_statements_node_t *statements = (pm_statements_node_t *)node;
+        pm_node_list_t *body = &statements->body;
         if (body->size)
-            cond0(p, body->nodes[body->size - 1], type, top && body->size == 1);
+            cond0(p, body->nodes[body->size - 1], type, top && pm_statements_node_single_expression_p(statements));
         break;
       }
 
