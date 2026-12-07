@@ -413,7 +413,7 @@ static pm_node_t *new_match(struct parser_params *p, pm_node_t *value, pm_node_t
 static struct p3_sequence *new_when(struct parser_params *p, struct p3_sequence *conditions, pm_node_t *body, struct p3_sequence *subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
 static struct p3_sequence *new_in(struct parser_params *p, pm_node_t *pattern, pm_node_t *body, struct p3_sequence *subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
 static pm_node_t *new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *conditions_value, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *end_keyword);
-static pm_node_t *new_for(struct parser_params *p, p3_value_t index, pm_node_t *collection, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *for_keyword, const YYLTYPE *index_location, const YYLTYPE *in_keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword);
+static pm_node_t *new_for(struct parser_params *p, pm_node_t *index, pm_node_t *collection, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *for_keyword, const YYLTYPE *in_keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword);
 static pm_node_t *new_aryptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *pre, pm_node_t *rest_value, struct p3_sequence *post, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_fndptn(struct parser_params *p, pm_node_t *constant, pm_node_t *left_value, struct p3_sequence *requireds, pm_node_t *right_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_implicit_pattern_target(struct parser_params *p, ID id, const pm_symbol_node_t *key);
@@ -437,7 +437,7 @@ static pm_node_t *p3_as_node(struct parser_params *p, p3_value_t value);
 #define NEW_WHILE(kind, c, b, loc, k_loc, d_loc, e_loc) new_while(p, kind, c, b, loc, k_loc, d_loc, e_loc)
 #define NEW_UNTIL(kind, c, b, loc, k_loc, d_loc, e_loc) new_while(p, kind, c, b, loc, k_loc, d_loc, e_loc)
 #define NEW_ITER(kind, a, b, loc) new_iter(p, kind, a, b, loc)
-#define NEW_FOR(index, i, b, loc, f_loc, index_loc, i_loc, d_loc, e_loc) new_for(p, index, i, b, loc, f_loc, index_loc, i_loc, d_loc, e_loc)
+#define NEW_FOR(index, i, b, loc, f_loc, i_loc, d_loc, e_loc) new_for(p, index, i, b, loc, f_loc, i_loc, d_loc, e_loc)
 #define NEW_RETRY(loc) new_retry(p, loc)
 #define NEW_BEGIN(b, loc, k_loc, e_loc) new_begin(p, b, loc, k_loc, NULL, e_loc)
 #define NEW_RESBODY(a, v, ex, n, loc, k_loc, o_loc, t_loc) new_resbody(p, a, v, ex, n, loc, k_loc, o_loc, t_loc)
@@ -1289,7 +1289,7 @@ static pm_node_t *gettable(struct parser_params *p, ID id, const YYLTYPE *locati
 static pm_node_t *assignable(struct parser_params *p, ID id, const YYLTYPE *location);
 
 static VALUE parse3_backref_error(struct parser_params *p, pm_node_t *node);
-static pm_node_t *node_assign(struct parser_params *p, p3_value_t lhs, p3_value_t rhs, enum rb_parser_shareability shareability, const YYLTYPE *location, const YYLTYPE *operator);
+static pm_node_t *node_assign(struct parser_params *p, pm_node_t *lhs, p3_value_t rhs, enum rb_parser_shareability shareability, const YYLTYPE *location, const YYLTYPE *operator);
 
 static pm_node_t *new_op_assign(struct parser_params *p, pm_node_t *lhs, ID operator_value, pm_node_t *rhs, enum rb_parser_shareability shareability, const YYLTYPE *location, const YYLTYPE *operator_location);
 static void aryset_check(struct parser_params *p, pm_arguments_node_t *args, const YYLTYPE *loc);
@@ -2303,8 +2303,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> f_marg f_rest_marg
 %type <list> f_margs
 %type <list> assoc_list assocs undef_list
-%type <node> assoc backref string_dvar
-%type <value> for_var
+%type <node> assoc backref string_dvar for_var
 %type <node_args> block_param opt_block_param
 %type <node> opt_block_param_def block_param_def
 %type <list> bv_decls opt_bv_decl
@@ -2317,8 +2316,8 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node_block> brace_block cmd_brace_block do_block
 %type <node> lhs none fitem
 %type <list> mlhs_head
-%type <node> mlhs_item mlhs_node
-%type <value> mlhs mlhs_inner
+%type <node> mlhs mlhs_item mlhs_node
+%type <value> mlhs_inner
 %type <list> mlhs_basic
 %type <list> p_case_body p_cases
 %type <node> p_top_expr p_top_expr_body
@@ -2455,7 +2454,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %rule asgn(rhs) <node>
                 : lhs '=' lex_ctxt rhs
                     {
-                        $$ = node_assign(p, p3_from_node($1), p3_semantic($4), $3.shareable_constant_value, &@$, &@2);
+                        $$ = node_assign(p, $1, p3_semantic($4), $3.shareable_constant_value, &@$, &@2);
                     /*% ripper: assign!($:1, $:4) %*/
                     }
                 ;
@@ -3155,12 +3154,11 @@ command		: fcall command_args       %prec tLOWEST
 
 mlhs		: mlhs_basic
                     {
-                        $$ = p3_from_sequence($1);
-
+                        $$ = p3_multi_target(p->prism, p3_from_sequence($1), @$);
                     }
                 | tLPAREN mlhs_inner rparen
                     {
-                        $$ = p3_from_node(new_mlhs_paren(p, $2, &@$, &@1, &@3));
+                        $$ = new_mlhs_paren(p, $2, &@$, &@1, &@3);
                     /*% ripper: mlhs_paren!($:2) %*/
                     }
                 ;
@@ -4053,7 +4051,7 @@ primary		: inline_primary
                 {
                     restore_block_exit(p, $k_for);
                     YYLTYPE do_keyword_loc = $do == keyword_do_cond ? @do : NULL_LOC;
-                    $$ = NEW_FOR($for_var, $expr_value, $compstmt, &@$, &@k_for, &@for_var, &@keyword_in, &do_keyword_loc, &@k_end);
+                    $$ = NEW_FOR($for_var, $expr_value, $compstmt, &@$, &@k_for, &@keyword_in, &do_keyword_loc, &@k_end);
                 /*% ripper: for!($:for_var, $:expr_value, $:compstmt) %*/
                 }
             | k_class cpath superclass
@@ -4387,15 +4385,7 @@ opt_else	: none
                 ;
 
 for_var		: lhs
-                    {
-                        $$ = p3_from_node($1);
-
-                    }
                 | mlhs
-                    {
-                        $$ = $1;
-
-                    }
                 ;
 
 f_marg		: f_norm_arg
@@ -10972,14 +10962,11 @@ parse3_backref_error(struct parser_params *p, pm_node_t *node)
 }
 
 static pm_node_t *
-node_assign(struct parser_params *p, p3_value_t lhs, p3_value_t rhs, enum rb_parser_shareability shareability,
+node_assign(struct parser_params *p, pm_node_t *lhs, p3_value_t rhs, enum rb_parser_shareability shareability,
             const YYLTYPE *location, const YYLTYPE *operator)
 {
     struct parse3_data *q = p->prism;
-    pm_location_t loc = *location;
-    pm_node_t *target = p3_sequence_p(lhs) ? p3_multi_target(q, lhs, p3_vloc(lhs)) : p3_as_node(p, lhs);
-    return (pm_node_t *)(p3_shareable(p, p3_write(q, target, p3_expression(q, rhs), loc, *operator),
-    shareability));
+    return p3_shareable(p, p3_write(q, lhs, p3_expression(q, rhs), *location, *operator), shareability);
 }
 
 static void
@@ -16639,13 +16626,13 @@ new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *cond
 }
 
 static pm_node_t *
-new_for(struct parser_params *p, p3_value_t index, pm_node_t *collection, pm_node_t *body, const YYLTYPE *location,
-        const YYLTYPE *for_keyword, const YYLTYPE *index_location, const YYLTYPE *in_keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword)
+new_for(struct parser_params *p, pm_node_t *index, pm_node_t *collection, pm_node_t *body, const YYLTYPE *location,
+        const YYLTYPE *for_keyword, const YYLTYPE *in_keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword)
 {
     struct parse3_data *q = p->prism;
     pm_location_t loc = *location;
     pm_for_node_t *n = NEW_PM_NODE(for, FOR, loc);
-    n->index = p3_sequence_p(index) ? p3_multi_target(q, index, *index_location) : p3_as_node(p, index);
+    n->index = index;
     n->collection = collection;
     n->statements = p3_statements(q, body);
     n->for_keyword_loc = *for_keyword;
