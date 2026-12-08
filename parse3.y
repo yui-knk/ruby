@@ -168,6 +168,7 @@ static pm_constant_id_t p3_token_name(struct parse3_data *q, const struct p3_tok
 static pm_node_list_t finalize_array_elements(struct parse3_data *q, pm_array_node_t *array);
 static pm_node_list_t finalize_compact_array_elements(struct parse3_data *q, pm_array_node_t *array);
 static pm_statements_node_t *p3_statements(struct parse3_data *q, pm_node_t *node);
+static pm_location_t p3_arguments_location(const pm_node_list_t *list);
 static pm_arguments_node_t *p3_args(struct parse3_data *q, pm_node_list_t args);
 static pm_node_t *p3_take_block(pm_arguments_node_t **arguments);
 static pm_node_t *p3_reference(struct parser_params *p, ID id, int type, bool target, uint32_t depth, pm_location_t loc);
@@ -10312,6 +10313,7 @@ command_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *blo
     RUBY_ASSERT(arguments && arguments->arguments.size, "no argument %s with do_block", pm_node_type(call->type));
     pm_node_t **body = &arguments->arguments.nodes[arguments->arguments.size - 1];
     *body = command_add_block(p, *body, block, location);
+    arguments->base.location = p3_arguments_location(&arguments->arguments);
     call->location = p3_join(call->location, block->base.location);
     return call;
 }
@@ -13105,17 +13107,30 @@ p3_arguments_flags_update(pm_node_flags_t *flags, const pm_node_t *argument)
     }
 }
 
+static pm_location_t
+p3_arguments_location(const pm_node_list_t *list)
+{
+    return p3_join(node_location(list->nodes[0]), node_location(list->nodes[list->size - 1]));
+}
+
 static pm_arguments_node_t *
 p3_args(struct parse3_data *q, pm_node_list_t args)
 {
     if (!args.size) return NULL;
-    pm_arguments_node_t *node =
-        NEW_PM_NODE(arguments, ARGUMENTS, p3_join(args.nodes[0]->location, args.nodes[args.size - 1]->location));
+    pm_arguments_node_t *node = NEW_PM_NODE(arguments, ARGUMENTS, p3_arguments_location(&args));
     node->arguments = args;
     for (uint32_t i = 0; i < args.size; i++) {
         p3_arguments_flags_update(&node->base.flags, args.nodes[i]);
     }
     return node;
+}
+
+static void
+p3_arguments_append(struct parse3_data *q, pm_arguments_node_t *arguments, pm_node_t *item)
+{
+    pm_node_list_append(q->arena, &arguments->arguments, item);
+    p3_arguments_flags_update(&arguments->base.flags, item);
+    arguments->base.location = p3_arguments_location(&arguments->arguments);
 }
 
 static bool
@@ -13389,8 +13404,7 @@ p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location
         if (!n->arguments) {
             n->arguments = NEW_PM_NODE(arguments, ARGUMENTS, value->location);
         }
-        pm_node_list_append(q->arena, &n->arguments->arguments, value);
-        p3_arguments_flags_update(&n->arguments->base.flags, value);
+        p3_arguments_append(q, n->arguments, value);
         n->base.flags |= PM_CALL_NODE_FLAGS_ATTRIBUTE_WRITE;
         return &n->base;
       }
@@ -14594,6 +14608,9 @@ p3_take_block(pm_arguments_node_t **arguments)
     if (!--list->size) {
         *arguments = NULL;
     }
+    else {
+        (*arguments)->base.location = p3_arguments_location(list);
+    }
     return last;
 }
 
@@ -14832,14 +14849,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         node->location = loc;
         break;
       }
-      case PM_ARGUMENTS_NODE: {
-        pm_arguments_node_t *n = (pm_arguments_node_t *)node;
-        if (n->arguments.size) {
-            n->base.location =
-                p3_join(n->arguments.nodes[0]->location, n->arguments.nodes[n->arguments.size - 1]->location);
-        }
-        break;
-      }
       case PM_INTERPOLATED_SYMBOL_NODE:
       case PM_INTERPOLATED_X_STRING_NODE:
       case PM_INTERPOLATED_REGULAR_EXPRESSION_NODE:
@@ -14990,9 +14999,7 @@ arg_append(struct parser_params *p, pm_arguments_node_t *arguments, pm_node_t *i
     struct parse3_data *q = &p->prism;
     if (!arguments) return p3_args(q, pm_node_list_single(q->arena, item));
 
-    pm_node_list_append(q->arena, &arguments->arguments, item);
-    p3_arguments_flags_update(&arguments->base.flags, item);
-    arguments->base.location = p3_join(arguments->arguments.nodes[0]->location, item->location);
+    p3_arguments_append(q, arguments, item);
     return arguments;
 }
 
@@ -15022,10 +15029,6 @@ method_add_arg(pm_node_t *call, pm_arguments_node_t *arguments, const YYLTYPE *p
     pm_node_t *block = p3_take_block(&n->arguments);
     if (block) {
         n->block = block;
-        if (n->arguments) {
-            const pm_node_list_t *list = &n->arguments->arguments;
-            n->arguments->base.location = p3_join(list->nodes[0]->location, list->nodes[list->size - 1]->location);
-        }
     }
     argument_delimiters(parens, &n->opening_loc, &n->closing_loc);
     n->base.location = p3_join(
