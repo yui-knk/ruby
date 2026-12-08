@@ -228,6 +228,7 @@ static pm_constant_id_t p3_token_name(struct parse3_data *q, const struct p3_tok
 static pm_node_list_t p3_list(struct parse3_data *q, struct p3_sequence *sequence);
 static pm_statements_node_t *p3_statements(struct parse3_data *q, pm_node_t *node);
 static pm_arguments_node_t *p3_args(struct parse3_data *q, pm_node_list_t args);
+static pm_node_t *p3_take_block(pm_arguments_node_t **arguments);
 static pm_node_t *p3_reference(struct parser_params *p, ID id, int type, bool target, uint32_t depth, pm_location_t loc);
 static pm_multi_target_node_t *p3_multi_target(struct parse3_data *q, const struct p3_sequence *elements, pm_location_t loc);
 static pm_node_t *p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location_t loc, pm_location_t op);
@@ -13472,15 +13473,7 @@ p3_call(struct parse3_data *q, pm_node_t *receiver, ID name, struct p3_sequence 
     n->name = p3_name(q, name);
     n->arguments = p3_args(q, p3_list(q, args));
     argument_delimiters(args, &n->opening_loc, &n->closing_loc);
-    if (n->arguments && n->arguments->arguments.size) {
-        pm_node_list_t *list = &n->arguments->arguments;
-        if (list->nodes[list->size - 1]->type == PM_BLOCK_ARGUMENT_NODE) {
-            n->block = list->nodes[--list->size];
-            if (!list->size) {
-                n->arguments = NULL;
-            }
-        }
-    }
+    n->block = p3_take_block(&n->arguments);
     if (!receiver || receiver->type == PM_SELF_NODE) {
         n->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
     }
@@ -14735,27 +14728,6 @@ p3_take_block(pm_arguments_node_t **arguments)
 }
 
 static void
-p3_call_arguments(struct parse3_data *q, pm_call_node_t *call)
-{
-    pm_arguments_node_t *arguments = call->arguments;
-    if (!arguments || !arguments->arguments.size) {
-        return;
-    }
-    pm_node_list_t *list = &arguments->arguments;
-    pm_node_t *last = list->nodes[list->size - 1];
-    if (last->type == PM_BLOCK_ARGUMENT_NODE) {
-        call->block = last;
-        if (--list->size == 0) {
-            call->arguments = NULL;
-        }
-        else {
-            arguments->base.location =
-                p3_join(list->nodes[0]->location, list->nodes[list->size - 1]->location);
-        }
-    }
-}
-
-static void
 p3_conditional_end(pm_node_t *node, pm_location_t end)
 {
     if (!end.length) {
@@ -15211,7 +15183,14 @@ method_add_arg(struct parser_params *p, pm_node_t *call, struct p3_sequence *arg
     pm_location_t loc = *location;
     pm_call_node_t *n = (pm_call_node_t *)call;
     n->arguments = p3_args(q, p3_list(q, arguments_value));
-    p3_call_arguments(q, n);
+    pm_node_t *block = p3_take_block(&n->arguments);
+    if (block) {
+        n->block = block;
+        if (n->arguments) {
+            const pm_node_list_t *list = &n->arguments->arguments;
+            n->arguments->base.location = p3_join(list->nodes[0]->location, list->nodes[list->size - 1]->location);
+        }
+    }
     n->base.location = loc;
     argument_delimiters(arguments_value, &n->opening_loc, &n->closing_loc);
     n->base.location = p3_join(
