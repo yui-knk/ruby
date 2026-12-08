@@ -352,9 +352,10 @@ static pm_node_t *new_resbody(struct parser_params *p, pm_array_node_t *exceptio
 static pm_node_t *new_rescue_mod(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_body, const YYLTYPE *location, const YYLTYPE *keyword);
 static pm_node_t *new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *body_location, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_match(struct parser_params *p, pm_node_t *value, pm_node_t *pattern, bool required, const YYLTYPE *location, const YYLTYPE *operator);
-static struct p3_sequence *new_when(struct parser_params *p, struct p3_sequence *conditions, pm_node_t *body, struct p3_sequence *subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
-static struct p3_sequence *new_in(struct parser_params *p, pm_node_t *pattern, pm_node_t *body, struct p3_sequence *subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
-static pm_node_t *new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *conditions_value, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *end_keyword);
+static pm_node_t *new_when(struct parser_params *p, struct p3_sequence *conditions, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
+static pm_node_t *new_in(struct parser_params *p, pm_node_t *pattern, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
+static pm_node_t *new_case(struct parser_params *p, pm_node_t *predicate, pm_array_node_t *clauses, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *end_keyword);
+static pm_node_t *new_case_match(struct parser_params *p, pm_node_t *predicate, pm_array_node_t *clauses, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *end_keyword);
 static pm_node_t *new_for(struct parser_params *p, pm_node_t *index, pm_node_t *collection, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *for_keyword, const YYLTYPE *in_keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword);
 static pm_node_t *new_array_pattern(struct parser_params *p, pm_node_t *constant, pm_node_t *first, pm_array_pattern_node_t *node, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_find_pattern(pm_node_t *constant, pm_find_pattern_node_t *node, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
@@ -375,7 +376,7 @@ static void parse3_error_at(struct parser_params *p, pm_location_t location, con
 
 #define NEW_CASE(h, b, loc, ck_loc, ek_loc) new_case(p, h, b, loc, ck_loc, ek_loc)
 #define NEW_CASE2(b, loc, ck_loc, ek_loc) new_case(p, NULL, b, loc, ck_loc, ek_loc)
-#define NEW_CASE3(h, b, loc, ck_loc, ek_loc) new_case(p, h, b, loc, ck_loc, ek_loc)
+#define NEW_CASE3(h, b, loc, ck_loc, ek_loc) new_case_match(p, h, b, loc, ck_loc, ek_loc)
 #define NEW_WHILE(kind, c, b, loc, k_loc, d_loc, e_loc) new_while(p, kind, c, b, loc, k_loc, d_loc, e_loc)
 #define NEW_UNTIL(kind, c, b, loc, k_loc, d_loc, e_loc) new_while(p, kind, c, b, loc, k_loc, d_loc, e_loc)
 #define NEW_ITER(kind, a, b, loc) new_iter(p, kind, a, b, loc)
@@ -2058,8 +2059,8 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     parse3_printf(p, "list(2)");
 } <hash_pattern> p_kw case_body p_case_body
 %printer {
-    long size = p3_sequence_size($$);
-    pm_node_t *node = size == 1 ? p3_sequence_at($$, 0) : NULL;
+    uint32_t size = $$ ? $$->elements.size : 0;
+    pm_node_t *node = size == 1 ? pm_node_list_open_last(&$$->elements) : NULL;
     if (!size || (node && node->type == PM_ELSE_NODE)) {
         p3_print_node(p, node);
     }
@@ -2235,7 +2236,8 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> expr_value expr_value_do arg_value primary_value rel_expr
 %type <node_fcall> fcall
 %type <node> if_tail opt_else opt_rescue exc_var opt_ensure
-%type <list> case_body case_args cases
+%type <node_array> case_body cases
+%type <list> case_args
 %type <node_array> exc_list
 %type <node_array> args aref_args
 %type <node_arguments> call_args opt_call_args command_args
@@ -2271,7 +2273,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node_array> mlhs_head
 %type <node> mlhs mlhs_item mlhs_node
 %type <node_multi_target> mlhs_inner mlhs_basic
-%type <list> p_case_body p_cases
+%type <node_array> p_case_body p_cases
 %type <node> p_top_expr p_top_expr_body
 %type <node> p_expr p_as p_alt p_expr_basic
 %type <find_pattern> p_find
@@ -4733,14 +4735,15 @@ case_body	: k_when case_args then
                   compstmt(stmts)
                   cases
                     {
-                        $$ = new_when(p, $2, &$4->node->base, $5, &@$, &@1, THEN_LOC($3, &@3));
+                        pm_node_t *node = new_when(p, $2, &$4->node->base, &@$, &@1, THEN_LOC($3, &@3));
+                        $$ = node_array_append(p, $5, node);
                     /*% ripper: when!($:2, $:4, $:5) %*/
                     }
                 ;
 
 cases		: opt_else
                     {
-                        $$ = $1 ? new_list_with_item(p, $1) : new_list(p, &@$);
+                        if ($1) $$ = node_array_append(p, 0, $1);
                     }
                 | case_body
                 ;
@@ -4771,14 +4774,15 @@ p_case_body	: keyword_in
                   compstmt(stmts)
                   p_cases[cases]
                     {
-                        $$ = new_in(p, $expr, &$compstmt->node->base, $cases, &@$, &@keyword_in, THEN_LOC($then, &@then));
+                        pm_node_t *node = new_in(p, $expr, &$compstmt->node->base, &@$, &@keyword_in, THEN_LOC($then, &@then));
+                        $$ = node_array_append(p, $cases, node);
                     /*% ripper: in!($:expr, $:compstmt, $:cases) %*/
                     }
                 ;
 
 p_cases 	: opt_else
                     {
-                        $$ = $1 ? new_list_with_item(p, $1) : new_list(p, &@$);
+                        if ($1) $$ = node_array_append(p, 0, $1);
                     }
                 | p_case_body
                 ;
@@ -16377,8 +16381,8 @@ new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *body_lo
     }
 }
 
-static struct p3_sequence *
-new_when(struct parser_params *p, struct p3_sequence *conditions, pm_node_t *body, struct p3_sequence *subsequent,
+static pm_node_t *
+new_when(struct parser_params *p, struct p3_sequence *conditions, pm_node_t *body,
          const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword)
 {
     struct parse3_data *q = &p->prism;
@@ -16396,11 +16400,11 @@ new_when(struct parser_params *p, struct p3_sequence *conditions, pm_node_t *bod
     n->then_keyword_loc = *then_keyword;
     n->base.location = p3_join(p3_join(n->when_keyword_loc, n->then_keyword_loc),
                                n->statements ? n->statements->base.location : sequence_location(conditions));
-    return list_append(p, subsequent, &n->base, location);
+    return &n->base;
 }
 
-static struct p3_sequence *
-new_in(struct parser_params *p, pm_node_t *pattern, pm_node_t *body, struct p3_sequence *subsequent,
+static pm_node_t *
+new_in(struct parser_params *p, pm_node_t *pattern, pm_node_t *body,
        const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword)
 {
     struct parse3_data *q = &p->prism;
@@ -16411,7 +16415,7 @@ new_in(struct parser_params *p, pm_node_t *pattern, pm_node_t *body, struct p3_s
     n->then_keyword_loc = *then_keyword;
     n->base.location = p3_join(p3_join(n->in_keyword_loc, n->then_keyword_loc),
                                n->statements ? n->statements->base.location : pattern->location);
-    return list_append(p, subsequent, &n->base, location);
+    return &n->base;
 }
 
 static pm_node_t *
@@ -16434,37 +16438,51 @@ new_match(struct parser_params *p, pm_node_t *value, pm_node_t *pattern, bool re
     return &n->base;
 }
 
+static pm_node_list_t
+case_conditions(struct parser_params *p, pm_array_node_t *clauses, pm_else_node_t **else_clause, const YYLTYPE *end_keyword)
+{
+    pm_node_list_t conditions = finalize_node_list(&p->prism, &clauses->elements);
+    /* Right-recursive clauses were appended from last to first. */
+    for (uint32_t i = 0; i < conditions.size / 2; i++) {
+        uint32_t j = conditions.size - 1 - i;
+        pm_node_t *node = conditions.nodes[i];
+        conditions.nodes[i] = conditions.nodes[j];
+        conditions.nodes[j] = node;
+    }
+
+    pm_node_t *last = conditions.nodes[conditions.size - 1];
+    if (last->type == PM_ELSE_NODE) {
+        *else_clause = (pm_else_node_t *)last;
+        conditions.size--;
+        p3_conditional_end(last, *end_keyword);
+    }
+    return conditions;
+}
+
 static pm_node_t *
-new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *conditions_value, const YYLTYPE *location,
+new_case(struct parser_params *p, pm_node_t *predicate, pm_array_node_t *clauses, const YYLTYPE *location,
          const YYLTYPE *keyword, const YYLTYPE *end_keyword)
 {
     struct parse3_data *q = &p->prism;
-    pm_location_t loc = *location;
-    pm_node_list_t conditions = {0};
-    pm_else_node_t *otherwise = NULL;
-    bool pattern = false;
-    /* Right-recursive cases append from the final clause back to the first. */
-    for (long i = p3_sequence_size(conditions_value); i > 0; i--) {
-        pm_node_t *child = p3_sequence_at(conditions_value, i - 1);
-        if (child->type == PM_ELSE_NODE) {
-            otherwise = (pm_else_node_t *)child;
-        }
-        else {
-            if (child->type == PM_IN_NODE) pattern = true;
-            pm_node_list_append(q->arena, &conditions, child);
-        }
-    }
-    pm_case_node_t *n = NEW_PM_NODE(case, CASE, loc);
+    pm_case_node_t *n = NEW_PM_NODE(case, CASE, *location);
     n->predicate = predicate;
-    n->conditions = conditions;
-    n->else_clause = otherwise;
+    n->conditions = case_conditions(p, clauses, &n->else_clause, end_keyword);
     n->case_keyword_loc = *keyword;
     n->end_keyword_loc = *end_keyword;
-    p3_conditional_end((pm_node_t *)otherwise, n->end_keyword_loc);
-    if (pattern) {
-        n->base.type = PM_CASE_MATCH_NODE;
-    }
-    return (pm_node_t *)n;
+    return &n->base;
+}
+
+static pm_node_t *
+new_case_match(struct parser_params *p, pm_node_t *predicate, pm_array_node_t *clauses, const YYLTYPE *location,
+               const YYLTYPE *keyword, const YYLTYPE *end_keyword)
+{
+    struct parse3_data *q = &p->prism;
+    pm_case_match_node_t *n = NEW_PM_NODE(case_match, CASE_MATCH, *location);
+    n->predicate = predicate;
+    n->conditions = case_conditions(p, clauses, &n->else_clause, end_keyword);
+    n->case_keyword_loc = *keyword;
+    n->end_keyword_loc = *end_keyword;
+    return &n->base;
 }
 
 static pm_node_t *
