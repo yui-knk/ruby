@@ -13405,77 +13405,6 @@ p3_string_bounds(struct parse3_data *q, pm_node_t *node, pm_location_t *opening,
     }
 }
 
-/* Quoted labels reach the grammar as string parts, without string_literal!. */
-static pm_node_t *
-p3_label(struct parse3_data *q, pm_node_t *node, pm_location_t full)
-{
-    pm_symbol_node_t *symbol;
-    if (!node) rb_raise(rb_eSyntaxError, "parse3.y: invalid label");
-    if (node->type == PM_SYMBOL_NODE || node->type == PM_INTERPOLATED_SYMBOL_NODE) {
-        return node;
-    }
-    if (node->type == PM_STRING_NODE) {
-        node->type = PM_SYMBOL_NODE;
-        return node;
-    }
-    if (node->type != PM_INTERPOLATED_STRING_NODE) {
-        rb_raise(rb_eSyntaxError, "parse3.y: invalid quoted label");
-    }
-    pm_interpolated_string_node_t *parts = (pm_interpolated_string_node_t *)node;
-    pm_location_t opening = {0}, closing = {0};
-    uint32_t first = node->location.start;
-    for (long i = 0; i < q->tokens.size; i++) {
-        const struct p3_token *token = p3_token_at(q, i);
-        pm_location_t loc = token->location;
-        int kind = token->kind;
-        if (loc.start < full.start || loc.start + loc.length > full.start + full.length) {
-            continue;
-        }
-        if (kind == tSTRING_BEG && loc.start <= first) {
-            opening = loc;
-        }
-        if (kind == tLABEL_END && loc.start >= first) {
-            closing = loc;
-            break;
-        }
-    }
-    parts->opening_loc = opening;
-    parts->closing_loc = closing;
-    parts->base.location = p3_join(opening, closing);
-    bool plain = true;
-    size_t length = 0;
-    for (uint32_t i = 0; i < parts->parts.size; i++) {
-        pm_node_t *part = parts->parts.nodes[i];
-        if (part->type != PM_STRING_NODE) {
-            plain = false;
-            break;
-        }
-        length += pm_string_length(&((pm_string_node_t *)part)->unescaped);
-    }
-    if (!plain) {
-        parts->base.type = PM_INTERPOLATED_SYMBOL_NODE;
-        return &parts->base;
-    }
-    uint8_t *bytes = pm_arena_alloc(q->arena, length + 1, 1);
-    size_t offset = 0;
-    for (uint32_t i = 0; i < parts->parts.size; i++) {
-        pm_string_node_t *part = (pm_string_node_t *)parts->parts.nodes[i];
-        size_t size = pm_string_length(&part->unescaped);
-        memcpy(bytes + offset, pm_string_source(&part->unescaped), size);
-        offset += size;
-    }
-    bytes[length] = 0;
-    symbol = NEW_PM_NODE(symbol, SYMBOL, parts->base.location);
-    symbol->opening_loc = opening;
-    symbol->closing_loc = closing;
-    if (parts->parts.size) {
-        symbol->content_loc =
-            (pm_location_t){opening.start + opening.length, closing.start - opening.start - opening.length};
-    }
-    pm_string_init(&symbol->unescaped, bytes, length);
-    return &symbol->base;
-}
-
 static void
 p3_literal_string_flags(struct parser_params *p, pm_node_t *node)
 {
@@ -15350,7 +15279,7 @@ new_assoc(struct parser_params *p, pm_node_t *key_value, pm_node_t *value_value,
     pm_location_t loc = *location;
     pm_assoc_node_t *n = NEW_PM_NODE(assoc, ASSOC, loc);
     n->operator_loc = optional_location(operator);
-    n->key = n->operator_loc.length ? key_value : p3_label(q, key_value, loc);
+    n->key = key_value;
     if (n->key->type == PM_STRING_NODE) {
         n->key->flags |= PM_STRING_FLAGS_FROZEN | PM_NODE_FLAG_STATIC_LITERAL;
     }
