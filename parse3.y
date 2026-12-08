@@ -341,7 +341,7 @@ static pm_node_t *new_preexe(struct parser_params *p, pm_node_t *body, const YYL
 static pm_node_t *new_postexe(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_alias(struct parser_params *p, pm_node_t *new_name, pm_node_t *old_name, const YYLTYPE *location, const YYLTYPE *keyword);
 static pm_node_t *new_valias(struct parser_params *p, ID new_name, pm_node_t *old_name, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *name_location);
-static pm_node_t *new_undef(struct parser_params *p, struct p3_sequence *names, const YYLTYPE *location, const YYLTYPE *keyword);
+static pm_undef_node_t *new_undef(struct parser_params *p, pm_node_t *name, const YYLTYPE *location);
 static pm_node_t *new_ensure(struct parser_params *p, struct p3_statement_list *body, const YYLTYPE *keyword);
 static pm_node_t *new_resbody(struct parser_params *p, struct p3_sequence *exceptions, pm_node_t *reference, pm_node_t *body, pm_node_t *subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *operator, const YYLTYPE *then_keyword);
 static pm_node_t *new_rescue_mod(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_body, const YYLTYPE *location, const YYLTYPE *keyword);
@@ -394,7 +394,7 @@ static void parse3_error_at(struct parser_params *p, pm_location_t location, con
 #define NEW_DEFS(head, args, b, endless, loc, e_loc) new_defn(p, head, args, b, endless, loc, e_loc)
 #define NEW_ALIAS(n, o, loc, k_loc) new_alias(p, n, o, loc, k_loc)
 #define NEW_VALIAS(n, o, loc, k_loc, n_loc) new_valias(p, n, o, loc, k_loc, n_loc)
-#define NEW_UNDEF(i, loc, k_loc) new_undef(p, i, loc, k_loc)
+#define NEW_UNDEF(i, loc) new_undef(p, i, loc)
 #define NEW_CLASS(n, b, s, loc, ck_loc, io_loc, ek_loc) new_class(p, n, s, b, loc, ck_loc, io_loc, ek_loc)
 #define NEW_MODULE(n, b, loc, mk_loc, ek_loc) new_module(p, n, b, loc, mk_loc, ek_loc)
 #define NEW_SCLASS(r, b, loc, ck_loc, op_loc, ek_loc) new_sclass(p, r, b, loc, ck_loc, op_loc, ek_loc)
@@ -2027,6 +2027,9 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     if ($$) parse3_printf(p, "list(%ld)", p3_sequence_size($$));
 } <list>
 %printer {
+    parse3_printf(p, "list(%u)", $$->names.size);
+} <node_undef>
+%printer {
     parse3_printf(p, "list(3)");
 } <array_pattern> <find_pattern>
 %printer {
@@ -2088,6 +2091,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 
 %union {
     pm_node_t *node;
+    pm_undef_node_t *node_undef;
     pm_call_node_t *node_fcall;
     pm_block_node_t *node_block;
     pm_lambda_node_t *node_lambda;
@@ -2213,7 +2217,8 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> f_arg_item
 %type <node> f_marg f_rest_marg
 %type <list> f_margs
-%type <list> assoc_list assocs undef_list
+%type <list> assoc_list assocs
+%type <node_undef> undef_list
 %type <node> assoc backref string_dvar for_var
 %type <node_args> block_param opt_block_param
 %type <node> opt_block_param_def block_param_def
@@ -2766,7 +2771,10 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                     }
                 | keyword_undef[kw] undef_list[list]
                     {
-                        $$ = NEW_UNDEF($list, &@$, &@kw);
+                        pm_node_list_finalize(&p->prism.parser->node_chunks, p->prism.arena, &$list->names);
+                        $list->base.location = @$;
+                        $list->keyword_loc = @kw;
+                        $$ = &$list->base;
                     /*% ripper: undef!($:list) %*/
                     }
                 | stmt[body] modifier_if[mod] expr_value[cond]
@@ -3282,12 +3290,12 @@ fitem		: fname
 
 undef_list	: fitem
                     {
-                        $$ = new_list_with_item(p, $1);
+                        $$ = NEW_UNDEF($1, &@$);
                     /*% ripper: rb_ary_new3(1, $:1) %*/
                     }
                 | undef_list ',' {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fitem
                     {
-                        $$ = list_append(p, $1, $4, &@$);
+                        pm_node_list_open_append(&p->prism.parser->node_chunks, &$1->names, $4);
                     /*% ripper: rb_ary_push($:1, $:4) %*/
                     }
                 ;
@@ -16188,15 +16196,13 @@ new_valias(struct parser_params *p, ID new_name, pm_node_t *old_name, const YYLT
     return (pm_node_t *)n;
 }
 
-static pm_node_t *
-new_undef(struct parser_params *p, struct p3_sequence *names, const YYLTYPE *location, const YYLTYPE *keyword)
+static pm_undef_node_t *
+new_undef(struct parser_params *p, pm_node_t *name, const YYLTYPE *location)
 {
     struct parse3_data *q = &p->prism;
-    pm_location_t loc = *location;
-    pm_undef_node_t *n = NEW_PM_NODE(undef, UNDEF, loc);
-    n->names = p3_list(q, names);
-    n->keyword_loc = *keyword;
-    return (pm_node_t *)n;
+    pm_undef_node_t *n = NEW_PM_NODE(undef, UNDEF, *location);
+    pm_node_list_open_append(&q->parser->node_chunks, &n->names, name);
+    return n;
 }
 
 static pm_node_t *
