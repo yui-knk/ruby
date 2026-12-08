@@ -233,6 +233,8 @@ static pm_node_t *new_aref(struct parser_params *p, enum p3_aref_kind kind, pm_n
 static pm_node_t *set_mlhs_paren(pm_multi_target_node_t *node, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_array_node_t *new_array(struct parser_params *p, pm_node_t *element);
 static pm_node_t *new_rest_splat(struct parser_params *p, pm_node_t *value, const YYLTYPE *operator);
+static bool static_elements_p(const pm_node_list_t *elements);
+static void set_array_flags(pm_array_node_t *array);
 static pm_array_node_t *node_array_append(struct parser_params *p, pm_array_node_t *node, pm_node_t *element);
 static pm_array_node_t *node_array_append_slot(struct parser_params *p, pm_array_node_t *node, pm_node_t *element);
 static pm_array_node_t *new_mrhs(struct parser_params *p, pm_array_node_t *array, pm_node_t *last);
@@ -3747,6 +3749,7 @@ mrhs_arg	: mrhs
 /* value */
 mrhs		: mrhs_list
                     {
+                        set_array_flags($1);
                         $$ = &$1->base;
                     }
                 ;
@@ -11471,6 +11474,9 @@ new_hash(struct parser_params *p, enum p3_hash_kind kind, pm_array_node_t *eleme
     }
     pm_hash_node_t *n = NEW_PM_NODE(hash, HASH, loc);
     n->elements = finalize_array_elements(q, elements);
+    if (static_elements_p(&n->elements)) {
+        n->base.flags |= PM_NODE_FLAG_STATIC_LITERAL;
+    }
     warn_duplicate_keys(p, &n->elements);
     n->opening_loc = optional_location(opening);
     n->closing_loc = optional_location(closing);
@@ -14822,14 +14828,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         }
         break;
       }
-      case PM_ARRAY_NODE: {
-        pm_node_list_t *elements = &((pm_array_node_t *)node)->elements;
-        for (uint32_t i = 0; i < elements->size; i++)
-            if (elements->nodes[i]->type == PM_SPLAT_NODE) {
-                node->flags |= PM_ARRAY_NODE_FLAGS_CONTAINS_SPLAT;
-            }
-        break;
-      }
       case PM_STATEMENTS_NODE: {
         pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
         for (uint32_t i = 0; i < body->size; i++)
@@ -14851,8 +14849,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
     return PM_VISIT_DESCEND;
 }
 
-/* The compiler relies on common node flags even though the text AST dump
- * omits them. Compute container flags after their children have been finished. */
 static bool
 static_element_p(const pm_node_t *node)
 {
@@ -14860,36 +14856,33 @@ static_element_p(const pm_node_t *node)
         node->type != PM_ARRAY_NODE && node->type != PM_HASH_NODE && node->type != PM_RANGE_NODE;
 }
 
-static pm_visit_result_t
-parse3_literal_flags(const pm_node_t *raw, void *opaque)
+static bool
+static_elements_p(const pm_node_list_t *elements)
 {
-    pm_node_t *node = (pm_node_t *)raw;
-    pm_visit_child_nodes(node, parse3_literal_flags, opaque);
-    switch (node->type) {
-      case PM_ARRAY_NODE:
-      case PM_HASH_NODE: {
-        const pm_node_list_t *elements = node->type == PM_ARRAY_NODE ?
-            &((pm_array_node_t *)node)->elements : &((pm_hash_node_t *)node)->elements;
-        bool literal = true;
-        for (uint32_t i = 0; i < elements->size; i++) {
-            if (!static_element_p(elements->nodes[i])) literal = false;
+    for (uint32_t i = 0; i < elements->size; i++) {
+        if (!static_element_p(elements->nodes[i])) {
+            return false;
         }
-        if (literal) node->flags |= PM_NODE_FLAG_STATIC_LITERAL;
-        break;
-      }
-      case PM_ASSOC_NODE: {
-        const pm_assoc_node_t *assoc = (const pm_assoc_node_t *)node;
-        if (static_element_p(assoc->key) && static_element_p(assoc->value)) {
-            node->flags |= PM_NODE_FLAG_STATIC_LITERAL;
-        }
-        break;
-      }
-      default:
-        break;
     }
-    return PM_VISIT_SKIP;
+    return true;
 }
 
+static void
+set_array_flags(pm_array_node_t *array)
+{
+    pm_node_flags_t flags = PM_NODE_FLAG_STATIC_LITERAL;
+    const pm_node_list_t *elements = &array->elements;
+    for (uint32_t i = 0; i < elements->size; i++) {
+        const pm_node_t *element = elements->nodes[i];
+        if (!static_element_p(element)) {
+            flags &= ~PM_NODE_FLAG_STATIC_LITERAL;
+        }
+        if (element && element->type == PM_SPLAT_NODE) {
+            flags |= PM_ARRAY_NODE_FLAGS_CONTAINS_SPLAT;
+        }
+    }
+    array->base.flags |= flags;
+}
 
 static pm_node_t *
 new_no_keywords(struct parser_params *p, const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *keyword)
@@ -15267,6 +15260,7 @@ make_list(struct parser_params *p, pm_array_node_t *list, const YYLTYPE *locatio
     }
     list->opening_loc = *opening;
     list->closing_loc = *closing;
+    set_array_flags(list);
     list->base.location = opening->length && closing->length ? p3_join(*opening, *closing) : *location;
     return list;
 }
@@ -15300,6 +15294,9 @@ new_assoc(struct parser_params *p, pm_node_t *key_value, pm_node_t *value_value,
         ID id = rb_intern3((const char *)pm_string_source(&key->unescaped),
                            pm_string_length(&key->unescaped), p->enc);
         n->value = new_implicit_hash_value(p, id, &key->content_loc, &key->base.location);
+    }
+    if (static_element_p(n->key) && static_element_p(n->value)) {
+        n->base.flags |= PM_NODE_FLAG_STATIC_LITERAL;
     }
     n->base.location = p3_join(n->key->location, n->value ? n->value->location : loc);
     return (pm_node_t *)n;
@@ -16383,6 +16380,9 @@ new_pattern_assoc(struct parser_params *p, pm_node_t *key, pm_node_t *value)
     pm_assoc_node_t *assoc = NEW_PM_NODE(assoc, ASSOC, p3_join(key->location, node_location(value)));
     assoc->key = key;
     assoc->value = value;
+    if (static_element_p(key) && static_element_p(value)) {
+        assoc->base.flags |= PM_NODE_FLAG_STATIC_LITERAL;
+    }
     return &assoc->base;
 }
 
@@ -16554,7 +16554,6 @@ parse3_parse_body(VALUE owner)
     pm_node_t *root = q->result;
     struct p3_scope top = {p, NULL, &((pm_program_node_t *)root)->locals};
     pm_visit_child_nodes(root, p3_finalize, &top);
-    pm_visit_node(root, parse3_literal_flags, q);
     if (q->parser->command_line & (PM_OPTIONS_COMMAND_LINE_N | PM_OPTIONS_COMMAND_LINE_P)) {
         pm_program_node_t *program = (pm_program_node_t *)root;
         program->statements = pm_parser_wrap_statements(q->parser, program->statements);
