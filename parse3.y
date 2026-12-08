@@ -131,17 +131,6 @@ struct p3_bodystmt {
     pm_location_t statement_location;
 };
 
-/* Some parse.y semantic values have a different location from the Prism node. */
-struct parse3_begin {
-    pm_begin_node_t node;
-    pm_location_t statement_location;
-};
-
-struct parse3_parentheses {
-    pm_parentheses_node_t node;
-    pm_location_t statement_location;
-};
-
 struct p3_regexp_literal {
     pm_string_node_t node;
 #ifdef RIPPER
@@ -10166,9 +10155,11 @@ statement_location(const pm_node_t *node)
 {
     switch (node->type) {
       case PM_BEGIN_NODE:
-        return ((const struct parse3_begin *)node)->statement_location;
-      case PM_PARENTHESES_NODE:
-        return ((const struct parse3_parentheses *)node)->statement_location;
+        return ((const pm_begin_node_t *)node)->statements->base.location;
+      case PM_PARENTHESES_NODE: {
+        const pm_node_t *body = ((const pm_parentheses_node_t *)node)->body;
+        return body && body->type == PM_STATEMENTS_NODE ? body->location : node->location;
+      }
       default:
         return node->location;
     }
@@ -12025,19 +12016,16 @@ new_bodystmt(struct parser_params *p, struct p3_statement_list *body, pm_node_t 
     if (!rescue_value && !ensure) {
         return (struct p3_bodystmt){&body->node->base, body->statement_location};
     }
-    struct parse3_begin *begin = (struct parse3_begin *)p3_alloc(q, PM_BEGIN_NODE, sizeof(*begin), loc);
-    pm_begin_node_t *n = &begin->node;
-    if (ensure) {
-        begin->statement_location = loc;
-    }
-    else {
+    pm_begin_node_t *n = NEW_PM_NODE(begin, BEGIN, loc);
+    pm_location_t statement_loc = loc;
+    if (!ensure) {
         pm_location_t head = body->statement_location;
         uint32_t end = otherwise_value ?
             PM_LOCATION_END(&otherwise_value->statement_location) :
             PM_LOCATION_END(&loc);
-        begin->statement_location = location_span(head.start, end);
+        statement_loc = location_span(head.start, end);
     }
-    n->statements = p3_statements(q, &body->node->base);
+    n->statements = body->node;
     n->rescue_clause = (pm_rescue_node_t *)rescue_value;
     n->ensure_clause = (pm_ensure_node_t *)ensure;
     if (rescue_value && otherwise_value) {
@@ -12047,7 +12035,7 @@ new_bodystmt(struct parser_params *p, struct p3_statement_list *body, pm_node_t 
         otherwise->base.location = p3_join(otherwise->else_keyword_loc, otherwise->base.location);
         n->else_clause = otherwise;
     }
-    return (struct p3_bodystmt){&n->base, begin->statement_location};
+    return (struct p3_bodystmt){&n->base, statement_loc};
 }
 
 static void
@@ -14739,6 +14727,20 @@ p3_conditional_end(pm_node_t *node, pm_location_t end)
     }
 }
 
+/* During reductions the body of a begin or parentheses retains its statement span.
+ * Publish the location of the child nodes and omit an empty body at finalization. */
+static pm_statements_node_t *
+finish_statement_body(pm_statements_node_t *statements)
+{
+    if (!statements || !statements->body.size) return NULL;
+    pm_location_t loc = NULL_LOC;
+    for (size_t i = 0; i < statements->body.size; i++) {
+        loc = p3_join(loc, statements->body.nodes[i]->location);
+    }
+    statements->base.location = loc;
+    return statements;
+}
+
 static pm_visit_result_t
 p3_finalize(const pm_node_t *raw, void *opaque)
 {
@@ -14763,6 +14765,16 @@ p3_finalize(const pm_node_t *raw, void *opaque)
     }
     if (scope->in_parameter_default) resolve_local_depth(node, scope);
     switch (node->type) {
+      case PM_BEGIN_NODE: {
+        pm_begin_node_t *n = (pm_begin_node_t *)node;
+        if (n->begin_keyword_loc.length) {
+            n->statements = finish_statement_body(n->statements);
+        }
+        else if (!n->statements->body.size) {
+            n->statements = NULL;
+        }
+        break;
+      }
       case PM_ENSURE_NODE: {
         pm_ensure_node_t *n = (pm_ensure_node_t *)node;
         node->location = p3_join(n->ensure_keyword_loc, n->end_keyword_loc);
@@ -14817,8 +14829,9 @@ p3_finalize(const pm_node_t *raw, void *opaque)
       }
       case PM_PARENTHESES_NODE: {
         pm_parentheses_node_t *n = (pm_parentheses_node_t *)node;
-        if (!n->body || n->body->type == PM_STATEMENTS_NODE) {
-            pm_statements_node_t *body = (pm_statements_node_t *)n->body;
+        if (n->body && n->body->type == PM_STATEMENTS_NODE) {
+            pm_statements_node_t *body = finish_statement_body((pm_statements_node_t *)n->body);
+            n->body = (pm_node_t *)body;
             if (body && body->body.size > 1) {
                 node->flags |= PM_PARENTHESES_NODE_FLAGS_MULTIPLE_STATEMENTS;
             }
@@ -15488,13 +15501,11 @@ new_paren(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *locatio
     struct parse3_data *q = &p->prism;
     pm_location_t loc = *location;
     pm_node_t *body = body_value;
-    struct parse3_parentheses *parens = (struct parse3_parentheses *)
-        p3_alloc(q, PM_PARENTHESES_NODE, sizeof(*parens), loc);
-    pm_parentheses_node_t *n = &parens->node;
-    parens->statement_location = statement_loc ? *statement_loc : loc;
-    n->body = body && body->type == PM_STATEMENTS_NODE ? (pm_node_t *)p3_statements(q, body_value) : body;
+    pm_parentheses_node_t *n = NEW_PM_NODE(parentheses, PARENTHESES, loc);
+    n->body = body;
     if (body && body->type == PM_STATEMENTS_NODE) {
         pm_statements_node_t *statements = (pm_statements_node_t *)body;
+        body->location = statement_loc ? *statement_loc : loc;
         if (statements->body.size > 1 || trailing_semicolon ||
             (body->flags & PM_STATEMENTS_FLAGS_LEADING_SEMICOLON)) {
             n->base.flags |= PM_PARENTHESES_NODE_FLAGS_MULTIPLE_STATEMENTS;
@@ -16306,11 +16317,10 @@ new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *body_lo
             n->base.location = loc;
         }
         else {
-            struct parse3_begin *begin = (struct parse3_begin *)p3_alloc(q, PM_BEGIN_NODE, sizeof(*begin), loc);
-            begin->statement_location = *body_location;
-            n = &begin->node;
-            n->statements = p3_statements(q, body_value);
+            n = NEW_PM_NODE(begin, BEGIN, loc);
+            n->statements = (pm_statements_node_t *)body_value;
         }
+        n->statements->base.location = *body_location;
         n->begin_keyword_loc = *keyword;
         set_begin_end(n, *closing);
         return (pm_node_t *)n;
