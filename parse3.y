@@ -10271,14 +10271,10 @@ call_uni_op(struct parser_params *p, ID operator, pm_node_t *value, const YYLTYP
     pm_call_node_t *n =
         p3_call(q, value, operator == idNOT ? '!' : operator, NULL, loc);
     if (!value && strcmp(op, "not") == 0) {
-        struct parse3_parentheses *parens = (struct parse3_parentheses *)
-            p3_alloc(q, PM_PARENTHESES_NODE, sizeof(*parens), loc);
-        pm_parentheses_node_t *empty = &parens->node;
-        empty->opening_loc = optional_location(opening);
-        empty->closing_loc = optional_location(closing);
-        empty->base.location = p3_join(empty->opening_loc, empty->closing_loc);
-        parens->statement_location = empty->base.location;
-        n->receiver = &empty->base;
+        pm_location_t lparen = optional_location(opening);
+        pm_location_t rparen = optional_location(closing);
+        pm_location_t parens = p3_join(lparen, rparen);
+        n->receiver = new_paren(p, NULL, &parens, &lparen, &rparen, false);
         n->base.flags = 0;
     }
     n->message_loc = *operator_loc;
@@ -16297,6 +16293,7 @@ new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *locatio
         pm_begin_node_t *n;
         if (body && body->type == PM_BEGIN_NODE) {
             n = (pm_begin_node_t *)body;
+            n->base.location = loc;
         }
         else {
             struct parse3_begin *begin = (struct parse3_begin *)p3_alloc(q, PM_BEGIN_NODE, sizeof(*begin), loc);
@@ -16304,7 +16301,6 @@ new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *locatio
             n = &begin->node;
             n->statements = p3_statements(q, body_value);
         }
-        n->base.location = loc;
         n->begin_keyword_loc = *keyword;
         set_begin_end(n, *closing);
         return (pm_node_t *)n;
