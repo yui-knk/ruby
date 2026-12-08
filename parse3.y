@@ -108,14 +108,6 @@ struct p3_token {
     int kind;
     rb_encoding *encoding;
 };
-/* Preserve NULL slots during reductions. Once a list needs compaction,
- * each conversion builds a separate array for its consumer. */
-struct p3_sequence {
-    bool compact;
-    pm_scratch_node_list_t nodes;
-    pm_node_list_t finalized;
-    pm_location_t trailing_comma;
-};
 
 /* A Prism StatementsNode with growable storage while its grammar rule is
  * still reducing. Its body remains directly readable as a Prism node list. */
@@ -156,23 +148,6 @@ struct case_labels {
 
 struct p3_delimiter { pm_node_t *node; pm_location_t opening, closing; struct p3_delimiter *next; };
 
-static inline long
-p3_sequence_size(const struct p3_sequence *list)
-{
-    return list ? list->nodes.size : 0;
-}
-
-static inline pm_node_t *
-p3_sequence_at(const struct p3_sequence *list, long i)
-{
-    long size = p3_sequence_size(list);
-    if (i < 0) i += size;
-    if (i < 0 || i >= size) return NULL;
-    return list->nodes.nodes[i];
-}
-
-static struct p3_sequence *p3_sequence_push(struct parser_params *p, struct p3_sequence *list, pm_node_t *item);
-static struct p3_sequence *p3_sequence_concat(struct parser_params *p, struct p3_sequence *list, const struct p3_sequence *other);
 static struct p3_token *p3_token_new(struct parse3_data *q, const char *bytes, size_t length, rb_encoding *encoding);
 
 struct parse3_data {
@@ -204,7 +179,6 @@ static pm_location_t node_location(const pm_node_t *node);
 static pm_location_t p3_join(pm_location_t left, pm_location_t right);
 static pm_constant_id_t p3_name(struct parse3_data *q, ID id);
 static pm_constant_id_t p3_token_name(struct parse3_data *q, const struct p3_token *token);
-static pm_node_list_t p3_list(struct parse3_data *q, struct p3_sequence *sequence);
 static pm_node_list_t new_node_list(struct parser_params *p, pm_node_t *item);
 static pm_node_list_t finalize_node_list(struct parse3_data *q, pm_node_list_t *list);
 static pm_node_list_t finalize_compact_node_list(struct parse3_data *q, pm_node_list_t *list);
@@ -250,8 +224,6 @@ static pm_node_t *new_pinned_variable(struct parser_params *p, ID id, const YYLT
 static pm_node_t *new_vcall(struct parser_params *p, ID id, const YYLTYPE *location);
 static struct p3_statement_list *p3_new_statements(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *p3_new_program(struct parser_params *p, pm_node_t *statements_value, const YYLTYPE *location);
-static struct p3_sequence *new_list(struct parser_params *p, const YYLTYPE *location);
-static struct p3_sequence *new_list_with_item(struct parser_params *p, pm_node_t *item);
 static pm_node_t *new_block_pass(struct parser_params *p, pm_node_t *expression, const YYLTYPE *operator, const YYLTYPE *location);
 static pm_arguments_node_t *arg_append(struct parser_params *p, pm_arguments_node_t *arguments, pm_node_t *item);
 static pm_arguments_node_t *array2arguments(struct parser_params *p, pm_array_node_t *array);
@@ -1186,7 +1158,6 @@ static void block_dup_check(struct parser_params *p, pm_node_t *call, pm_block_n
 
 static pm_node_t *newline_node(pm_node_t *node);
 static struct p3_statement_list *block_append(struct parser_params *p, struct p3_statement_list *statements, pm_node_t *statement, bool first, bool preceding_semicolon);
-static struct p3_sequence *list_append(struct parser_params *p, struct p3_sequence *list, pm_node_t *item, const YYLTYPE *location);
 static pm_node_t *literal_concat(struct parser_params *p, pm_node_t *left, pm_node_t *right, const YYLTYPE *location);
 
 static pm_node_t *call_bin_op(struct parser_params *p, pm_node_t *recv, ID id, pm_node_t *arg1, const YYLTYPE *op_loc, const YYLTYPE *loc);
@@ -1344,28 +1315,25 @@ RUBY_FUNC_EXPORTED size_t rb_yytnamerr(struct parser_params *p, char *yyres, con
     ((tok) / ((tok)<tPRESERVED_ID_END && ((tok)>=128 || rb_ispunct(tok)))))
 
 static pm_array_pattern_node_t *
-new_array_pattern_tail(struct parser_params *p, struct p3_sequence *pre, pm_node_t *rest, struct p3_sequence *post,
+new_array_pattern_tail(struct parser_params *p, pm_node_list_t *pre, pm_node_t *rest, pm_node_list_t *post,
                        const YYLTYPE *location)
 {
     struct parse3_data *q = &p->prism;
     pm_array_pattern_node_t *node = NEW_PM_NODE(array_pattern, ARRAY_PATTERN, *location);
-    node->requireds = p3_list(q, pre);
+    node->requireds = finalize_compact_node_list(q, pre);
     node->rest = rest;
-    node->posts = p3_list(q, post);
-    if (!rest && !node->posts.size && pre && pre->trailing_comma.length) {
-        node->rest = new_implicit_rest(p, &pre->trailing_comma);
-    }
+    node->posts = finalize_compact_node_list(q, post);
     return node;
 }
 
 static pm_find_pattern_node_t *
-new_find_pattern_tail(struct parser_params *p, pm_node_t *left, struct p3_sequence *requireds, pm_node_t *right,
+new_find_pattern_tail(struct parser_params *p, pm_node_t *left, pm_node_list_t *requireds, pm_node_t *right,
                       const YYLTYPE *location)
 {
     struct parse3_data *q = &p->prism;
     pm_find_pattern_node_t *node = NEW_PM_NODE(find_pattern, FIND_PATTERN, *location);
     node->left = (pm_splat_node_t *)left;
-    node->requireds = p3_list(q, requireds);
+    node->requireds = finalize_compact_node_list(q, requireds);
     node->right = (pm_splat_node_t *)right;
     return node;
 }
@@ -2029,9 +1997,6 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     p3_print_node(p, $$.node);
 } <bodystmt>
 %printer {
-    if ($$) parse3_printf(p, "list(%ld)", p3_sequence_size($$));
-} <list>
-%printer {
     if (@$.length) parse3_printf(p, "list(%u)", $$ ? $$->arguments.size : 0);
 } <node_arguments>
 %printer {
@@ -2133,7 +2098,6 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     struct numparam_save numparam_save;
     struct def_head *def;
     struct block_exits *exits;
-    struct p3_sequence *list;
     pm_node_list_t node_list;
     struct p3_statement_list *statements;
     struct p3_bodystmt bodystmt;
@@ -2277,7 +2241,8 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> p_expr p_as p_alt p_expr_basic
 %type <find_pattern> p_find
 %type <array_pattern> p_args p_args_tail
-%type <list> p_args_head p_args_post p_arg
+%type <node_list> p_args_head p_args_post
+%type <node> p_arg
 %type <node> p_rest
 %type <node> p_value p_primitive p_variable p_var_ref p_expr_ref p_const
 %type <hash_pattern> p_kwargs
@@ -4964,27 +4929,31 @@ p_expr_basic	: p_value
 
 p_args		: p_expr
                     {
-                        $$ = new_array_pattern_tail(p, new_list_with_item(p, $1), NULL, NULL, &@$);
+                        pm_node_list_t pre = new_node_list(p, $1);
+                        $$ = new_array_pattern_tail(p, &pre, NULL, NULL, &@$);
                     /*% ripper: [[$:1], Qnil, Qnil] %*/
                     }
                 | p_args_head
                     {
-                        $$ = new_array_pattern_tail(p, $1, NULL, NULL, &@$);
+                        YYLTYPE comma = { PM_LOCATION_END(&@1) - 1, 1 };
+                        $$ = new_array_pattern_tail(p, &$1, NULL, NULL, &@$);
+                        $$->rest = new_implicit_rest(p, &comma);
                     /*% ripper: [$:1, Qnil, Qnil] %*/
                     }
                 | p_args_head p_arg
                     {
-                        $$ = new_array_pattern_tail(p, p3_sequence_concat(p, $1, $2), NULL, NULL, &@$);
+                        pm_node_list_open_append(&p->prism.parser->node_chunks, &$1, $2);
+                        $$ = new_array_pattern_tail(p, &$1, NULL, NULL, &@$);
                     /*% ripper: [rb_ary_concat($:1, $:2), Qnil, Qnil] %*/
                     }
                 | p_args_head p_rest
                     {
-                        $$ = new_array_pattern_tail(p, $1, $2, NULL, &@$);
+                        $$ = new_array_pattern_tail(p, &$1, $2, NULL, &@$);
                     /*% ripper: [$:1, $:2, Qnil] %*/
                     }
                 | p_args_head p_rest ',' p_args_post
                     {
-                        $$ = new_array_pattern_tail(p, $1, $2, $4, &@$);
+                        $$ = new_array_pattern_tail(p, &$1, $2, &$4, &@$);
                     /*% ripper: [$:1, $:2, $:4] %*/
                     }
                 | p_args_tail
@@ -4992,13 +4961,11 @@ p_args		: p_expr
 
 p_args_head	: p_arg ','
                     {
-                        $$ = $1;
-                        $$->trailing_comma = @2;
+                        $$ = new_node_list(p, $1);
                     }
                 | p_args_head p_arg ','
                     {
-                        $$ = p3_sequence_concat(p, $1, $2);
-                        $$->trailing_comma = @3;
+                        pm_node_list_open_append(&p->prism.parser->node_chunks, &$$, $2);
                     /*% ripper: rb_ary_concat($:1, $:2) %*/
                     }
                 ;
@@ -5010,14 +4977,14 @@ p_args_tail	: p_rest
                     }
                 | p_rest ',' p_args_post
                     {
-                        $$ = new_array_pattern_tail(p, NULL, $1, $3, &@$);
+                        $$ = new_array_pattern_tail(p, NULL, $1, &$3, &@$);
                     /*% ripper: [Qnil, $:1, $:3] %*/
                     }
                 ;
 
 p_find		: p_rest ',' p_args_post ',' p_rest
                     {
-                        $$ = new_find_pattern_tail(p, $1, $3, $5, &@$);
+                        $$ = new_find_pattern_tail(p, $1, &$3, $5, &@$);
                     /*% ripper: [$:1, $:3, $:5] %*/
                     }
                 ;
@@ -5037,18 +5004,18 @@ p_rest		: tSTAR tIDENTIFIER
                 ;
 
 p_args_post	: p_arg
+                    {
+                        $$ = new_node_list(p, $1);
+                    }
                 | p_args_post ',' p_arg
                     {
-                        $$ = p3_sequence_concat(p, $1, $3);
+                        pm_node_list_open_append(&p->prism.parser->node_chunks, &$$, $3);
                     /*% ripper: rb_ary_concat($:1, $:3) %*/
                     }
                 ;
 
 p_arg		: p_expr
-                    {
-                        $$ = new_list_with_item(p, $1);
-                    /*% ripper: [$:1] %*/
-                    }
+                    /*% ripper[brace]: [$:1] %*/
                 ;
 
 p_kwargs	: p_kwarg ',' p_any_kwrest
@@ -10214,15 +10181,6 @@ block_append(struct parser_params *p, struct p3_statement_list *statements, pm_n
     return statements;
 }
 
-/* append item to the list */
-static struct p3_sequence *
-list_append(struct parser_params *p, struct p3_sequence *list, pm_node_t *item, const YYLTYPE *location)
-{
-    p3_sequence_push(p, list, item);
-    return list;
-}
-
-
 static pm_visit_result_t
 freeze_concatenated_string(const pm_node_t *raw, void *opaque)
 {
@@ -12946,31 +12904,6 @@ p3_segment_append(struct parse3_data *q, uint32_t start, uint32_t end, uint32_t 
     list->values[list->size++] = (struct p3_string_segment){start, end, cooked_end};
 }
 
-static struct p3_sequence *
-p3_sequence_push(struct parser_params *p, struct p3_sequence *list, pm_node_t *item)
-{
-    list->trailing_comma = (pm_location_t){0};
-    if (!item && !list->compact) {
-        list->compact = true;
-        /* Compacted lists grow from their size at the first NULL slot. */
-        list->nodes.capacity = list->nodes.size;
-    }
-    if (list->compact && list->nodes.size == list->nodes.capacity && list->nodes.capacity > UINT32_MAX / 2) {
-        rb_raise(rb_eArgError, "parse3.y: list too large");
-    }
-    pm_scratch_node_list_append(p->prism.arena, &list->nodes, item);
-    list->finalized = (pm_node_list_t){0};
-    return list;
-}
-
-static struct p3_sequence *
-p3_sequence_concat(struct parser_params *p, struct p3_sequence *list, const struct p3_sequence *other)
-{
-    size_t count = p3_sequence_size(other);
-    for (size_t i = 0; i < count; i++) p3_sequence_push(p, list, p3_sequence_at(other, i));
-    return list;
-}
-
 static struct p3_token *
 p3_token_new(struct parse3_data *q, const char *bytes, size_t length, rb_encoding *encoding)
 {
@@ -13107,27 +13040,6 @@ finalize_compact_node_list(struct parse3_data *q, pm_node_list_t *list)
     result.size = size;
     if (!size) result.nodes = NULL;
     return result;
-}
-
-static pm_node_list_t
-p3_list(struct parse3_data *q, struct p3_sequence *sequence)
-{
-    pm_node_list_t list = {0};
-    if (!sequence) return list;
-    if (!sequence->compact) {
-        if (sequence->finalized.size != sequence->nodes.size) {
-            sequence->finalized.size = sequence->nodes.size;
-            sequence->finalized.nodes = pm_arena_memdup(q->arena, sequence->nodes.nodes,
-                sequence->nodes.size * sizeof(pm_node_t *), PRISM_ALIGNOF(pm_node_t *));
-        }
-        return sequence->finalized;
-    }
-
-    for (uint32_t i = 0; i < sequence->nodes.size; i++) {
-        pm_node_t *node = sequence->nodes.nodes[i];
-        if (node) pm_node_list_append(q->arena, &list, node);
-    }
-    return list;
 }
 
 static pm_statements_node_t *
@@ -15135,18 +15047,6 @@ p3_new_program(struct parser_params *p, pm_node_t *statements_value, const YYLTY
     n->statements = stmts;
     scope_local_tbl(p, &n->base);
     return (pm_node_t *)n;
-}
-
-static struct p3_sequence *
-new_list(struct parser_params *p, const YYLTYPE *location)
-{
-    return PM_ARENA_ZALLOC(p->prism.arena, struct p3_sequence);
-}
-
-static struct p3_sequence *
-new_list_with_item(struct parser_params *p, pm_node_t *item)
-{
-    return list_append(p, new_list(p, NULL), item, NULL);
 }
 
 static pm_node_t *
