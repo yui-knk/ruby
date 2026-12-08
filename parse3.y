@@ -13072,6 +13072,39 @@ p3_statements(struct parse3_data *q, pm_node_t *node)
     return p3_statements_with_newline(q, node, true);
 }
 
+static void
+p3_arguments_flags_update(pm_node_flags_t *flags, const pm_node_t *argument)
+{
+    if (!argument) return;
+
+    switch (argument->type) {
+      case PM_SPLAT_NODE:
+        if (*flags & PM_ARGUMENTS_NODE_FLAGS_CONTAINS_SPLAT) {
+            *flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_MULTIPLE_SPLATS;
+        }
+        else {
+            *flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_SPLAT;
+        }
+        break;
+      case PM_FORWARDING_ARGUMENTS_NODE:
+        *flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_FORWARDING;
+        break;
+      case PM_KEYWORD_HASH_NODE: {
+        const pm_node_list_t *elements = &((const pm_keyword_hash_node_t *)argument)->elements;
+        *flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_KEYWORDS;
+        for (uint32_t i = 0; i < elements->size; i++) {
+            if (elements->nodes[i]->type == PM_ASSOC_SPLAT_NODE) {
+                *flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_KEYWORD_SPLAT;
+                break;
+            }
+        }
+        break;
+      }
+      default:
+        break;
+    }
+}
+
 static pm_arguments_node_t *
 p3_args(struct parse3_data *q, pm_node_list_t args)
 {
@@ -13079,6 +13112,9 @@ p3_args(struct parse3_data *q, pm_node_list_t args)
     pm_arguments_node_t *node =
         NEW_PM_NODE(arguments, ARGUMENTS, p3_join(args.nodes[0]->location, args.nodes[args.size - 1]->location));
     node->arguments = args;
+    for (uint32_t i = 0; i < args.size; i++) {
+        p3_arguments_flags_update(&node->base.flags, args.nodes[i]);
+    }
     return node;
 }
 
@@ -13354,6 +13390,7 @@ p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location
             n->arguments = NEW_PM_NODE(arguments, ARGUMENTS, value->location);
         }
         pm_node_list_append(q->arena, &n->arguments->arguments, value);
+        p3_arguments_flags_update(&n->arguments->base.flags, value);
         n->base.flags |= PM_CALL_NODE_FLAGS_ATTRIBUTE_WRITE;
         return &n->base;
       }
@@ -14801,30 +14838,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
             n->base.location =
                 p3_join(n->arguments.nodes[0]->location, n->arguments.nodes[n->arguments.size - 1]->location);
         }
-        uint32_t splats = 0;
-        for (uint32_t i = 0; i < n->arguments.size; i++) {
-            pm_node_t *argument = n->arguments.nodes[i];
-            if (argument->type == PM_SPLAT_NODE) {
-                splats++;
-            }
-            else if (argument->type == PM_FORWARDING_ARGUMENTS_NODE) {
-                node->flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_FORWARDING;
-            }
-            else if (argument->type == PM_KEYWORD_HASH_NODE) {
-                node->flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_KEYWORDS;
-                pm_node_list_t *elements = &((pm_keyword_hash_node_t *)argument)->elements;
-                for (uint32_t j = 0; j < elements->size; j++)
-                    if (elements->nodes[j]->type == PM_ASSOC_SPLAT_NODE) {
-                        node->flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_KEYWORD_SPLAT;
-                    }
-            }
-        }
-        if (splats) {
-            node->flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_SPLAT;
-        }
-        if (splats > 1) {
-            node->flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_MULTIPLE_SPLATS;
-        }
         break;
       }
       case PM_INTERPOLATED_SYMBOL_NODE:
@@ -14978,6 +14991,7 @@ arg_append(struct parser_params *p, pm_arguments_node_t *arguments, pm_node_t *i
     if (!arguments) return p3_args(q, pm_node_list_single(q->arena, item));
 
     pm_node_list_append(q->arena, &arguments->arguments, item);
+    p3_arguments_flags_update(&arguments->base.flags, item);
     arguments->base.location = p3_join(arguments->arguments.nodes[0]->location, item->location);
     return arguments;
 }
