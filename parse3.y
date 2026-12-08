@@ -14719,13 +14719,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         }
         break;
       }
-      case PM_ASSOC_NODE: {
-        pm_node_t *key = ((pm_assoc_node_t *)node)->key;
-        if (key && key->type == PM_STRING_NODE) {
-            key->flags = (key->flags | PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN);
-        }
-        break;
-      }
       case PM_CALL_TARGET_NODE: {
         pm_call_target_node_t *n = (pm_call_target_node_t *)node;
         const pm_constant_t *name = pm_parser_constant_at(q->parser, pm_constant_id_index(n->name));
@@ -15345,6 +15338,9 @@ new_assoc(struct parser_params *p, pm_node_t *key_value, pm_node_t *value_value,
     pm_assoc_node_t *n = NEW_PM_NODE(assoc, ASSOC, loc);
     n->operator_loc = optional_location(operator);
     n->key = n->operator_loc.length ? key_value : p3_label(q, key_value, loc);
+    if (n->key->type == PM_STRING_NODE) {
+        n->key->flags |= PM_STRING_FLAGS_FROZEN | PM_NODE_FLAG_STATIC_LITERAL;
+    }
     n->value = value_value;
     /* A missing explicit value can reach here during error recovery. */
     if (!n->value && n->key->type == PM_SYMBOL_NODE) {
