@@ -294,6 +294,7 @@ static pm_node_t *string_append(struct parser_params *p, pm_node_t *string, pm_n
 
 enum p3_string_literal_kind { P3_DYNA_SYMBOL, P3_REGEXP_LITERAL, P3_STRING_LITERAL, P3_XSTRING_LITERAL };
 
+static pm_node_t *new_regexp(struct parser_params *, pm_node_t *, int, const YYLTYPE *, const YYLTYPE *, const YYLTYPE *, const YYLTYPE *);
 static pm_node_t *new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, int options, const YYLTYPE *location);
 static pm_node_t *new_symbol(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *name_location);
 static pm_node_t *new_embexpr(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
@@ -5291,7 +5292,7 @@ xstring		: tXSTRING_BEG xstring_contents tSTRING_END
 
 regexp		: tREGEXP_BEG regexp_contents tREGEXP_END
                     {
-                        $$ = new_string_literal(p, P3_REGEXP_LITERAL, $2, $3, &@$);
+                        $$ = new_regexp(p, $2, $3, &@$, &@1, &@2, &@3);
                     /*% ripper: regexp_literal!($:2, $:3) %*/
                     }
                 ;
@@ -15565,7 +15566,8 @@ string_append(struct parser_params *p, pm_node_t *string, pm_node_t *part_value,
 }
 
 static pm_node_t *
-new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, int options, const YYLTYPE *location)
+new_string_literal_with_locations(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, int options,
+                                  const YYLTYPE *location, const YYLTYPE *opening_loc, const YYLTYPE *content_loc, const YYLTYPE *closing_loc)
 {
     struct parse3_data *q = &p->prism;
     pm_location_t loc = *location;
@@ -15576,8 +15578,14 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
         parts = NEW_PM_NODE(interpolated_string, INTERPOLATED_STRING, loc);
     }
     parts->base.location = loc;
-    p3_string_bounds(q, &parts->base, &opening, &closing);
-    bool heredoc = opening.length >= 2 && memcmp(RSTRING_PTR(q->source) + opening.start, "<<", 2) == 0;
+    if (opening_loc) {
+        opening = *opening_loc;
+        closing = *closing_loc;
+    }
+    else {
+        p3_string_bounds(q, &parts->base, &opening, &closing);
+    }
+    bool heredoc = !opening_loc && opening.length >= 2 && memcmp(RSTRING_PTR(q->source) + opening.start, "<<", 2) == 0;
     bool squiggly = heredoc && opening.length >= 3 && RSTRING_PTR(q->source)[opening.start + 2] == '~';
     bool plain = true;
     size_t size = 0;
@@ -15639,7 +15647,7 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
         }
         n->opening_loc = opening;
         n->closing_loc = closing;
-        n->content_loc = content;
+        n->content_loc = content_loc ? *content_loc : content;
         if (kind == P3_DYNA_SYMBOL && !parts->parts.size &&
             closing.length == 2 && RSTRING_PTR(q->source)[closing.start + 1] == ':') {
             n->content_loc = (pm_location_t){0};
@@ -15738,6 +15746,18 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
         }
     }
     return (pm_node_t *)result;
+}
+
+static pm_node_t *
+new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, int options, const YYLTYPE *location)
+{
+    return new_string_literal_with_locations(p, kind, parts_value, options, location, 0, 0, 0);
+}
+
+static pm_node_t *
+new_regexp(struct parser_params *p, pm_node_t *node, int options, const YYLTYPE *loc, const YYLTYPE *opening_loc, const YYLTYPE *content_loc, const YYLTYPE *closing_loc)
+{
+    return new_string_literal_with_locations(p, P3_REGEXP_LITERAL, node, options, loc, opening_loc, content_loc, closing_loc);
 }
 
 static pm_node_t *
