@@ -512,6 +512,11 @@ struct numparam_save {
     pm_node_t *it;
 };
 
+struct numparam_save_entry {
+    struct numparam_save save;
+    struct numparam_save_entry *prev;
+};
+
 struct def_head {
     pm_node_t *receiver;
     ID name;
@@ -720,6 +725,7 @@ struct parser_params {
     int heredoc_line_indent;
     char *tokenbuf;
     struct local_vars *lvtbl;
+    struct numparam_save_entry *numparam_saves;
     st_table *pvtbl;
     st_table *pktbl;
     int line_count;
@@ -801,7 +807,8 @@ numparam_id_p(struct parser_params *p, ID id)
 }
 
 static bool numparam_name(struct parser_params *p, ID id);
-static struct numparam_save numparam_push(struct parser_params *p);
+static struct numparam_save *numparam_push(struct parser_params *p);
+static void numparam_free(struct parser_params *p, struct numparam_save *save);
 static void numparam_pop(struct parser_params *p, const struct numparam_save *save);
 static bool p3_empty_parameters(pm_parameters_node_t *n);
 static pm_node_t *args_with_numbered(struct parser_params *p, pm_node_t *args, int max_numparam, ID it_id, const YYLTYPE *loc);
@@ -2070,6 +2077,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %destructor {
     pop_case_labels(p, $$);
 } <labels>
+%destructor { numparam_free(p, $$); } <numparam_save>
 
 
 %lex-param {struct parser_params *p}
@@ -2086,6 +2094,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 
 %union {
     pm_node_t *node;
+    struct numparam_save *numparam_save;
     pm_undef_node_t *node_undef;
     pm_array_node_t *node_array;
     pm_call_node_t *node_fcall;
@@ -2094,7 +2103,6 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     pm_parameters_node_t *node_args;
     pm_arguments_node_t *node_arguments;
     pm_multi_target_node_t *node_multi_target;
-    struct numparam_save numparam_save;
     struct def_head *def;
     struct block_exits *exits;
     struct p3_statement_list *statements;
@@ -4488,7 +4496,8 @@ lambda		: tLAMBDA[lpar]
                         $args = args_with_numbered(p, $args, max_numparam, it_id, &@$);
                         $$ = new_lambda(p, $args, $body, &@$, &@lpar);
                     /*% ripper: lambda!($:args, $:body) %*/
-                        numparam_pop(p, &$numparam);
+                        numparam_pop(p, $numparam);
+                        numparam_free(p, $numparam);
                         dyna_pop(p, $dyna);
                     }
                 ;
@@ -4643,7 +4652,8 @@ brace_body	: {$$ = dyna_push(p);}[dyna]<vars>
                         $$ = NEW_ITER(P3_BRACE_BLOCK, $args, &$compstmt->node->base, &@$);
                     /*% ripper: brace_block!($:args, $:compstmt) %*/
                         restore_block_exit(p, $allow_exits);
-                        numparam_pop(p, &$numparam);
+                        numparam_pop(p, $numparam);
+                        numparam_free(p, $numparam);
                         dyna_pop(p, $dyna);
                     }
                 ;
@@ -4664,7 +4674,8 @@ do_body 	:   {
                     /*% ripper: do_block!($:args, $:bodystmt) %*/
                         CMDARG_POP();
                         restore_block_exit(p, $allow_exits);
-                        numparam_pop(p, &$numparam);
+                        numparam_pop(p, $numparam);
+                        numparam_free(p, $numparam);
                         dyna_pop(p, $dyna);
                     }
                 ;
@@ -12259,11 +12270,16 @@ forwarding_arg_check(struct parser_params *p, ID arg, ID all, const char *var)
     }
 }
 
-static struct numparam_save
+static struct numparam_save *
 numparam_push(struct parser_params *p)
 {
     struct local_vars *local = p->lvtbl;
-    struct numparam_save save = {local->numparam.inner, local->it};
+    struct numparam_save_entry *entry = ruby_xmalloc(sizeof(*entry));
+    entry->prev = p->numparam_saves;
+    p->numparam_saves = entry;
+    struct numparam_save *save = &entry->save;
+    save->inner = local->numparam.inner;
+    save->it = local->it;
     if (!local->numparam.outer) {
         local->numparam.outer = local->numparam.current;
     }
@@ -12271,6 +12287,22 @@ numparam_push(struct parser_params *p)
     local->numparam.current = 0;
     local->it = 0;
     return save;
+}
+
+static void
+numparam_free(struct parser_params *p, struct numparam_save *save)
+{
+    struct numparam_save_entry *entry = p->numparam_saves;
+    RUBY_ASSERT(entry && &entry->save == save);
+    p->numparam_saves = entry->prev;
+    ruby_xfree(entry);
+}
+
+static void
+clear_numparam_saves(struct parser_params *p)
+{
+    /* A callback can leave yyparse without running the numparam destructors. */
+    while (p->numparam_saves) numparam_free(p, &p->numparam_saves->save);
 }
 
 static void
@@ -12486,6 +12518,7 @@ parse3_ripper_free_ast(VALUE pointer)
             st_free_table(entry->table);
         p->pktbl = NULL;
         clear_case_labels(p);
+        clear_numparam_saves(p);
         p->exits = 0;
         if (q->parser) {
             pm_parser_free(q->parser);
@@ -12536,6 +12569,7 @@ rb_ruby_parser_free(void *ptr)
     for (struct pattern_table *entry = p->prism.pattern_key_tables; entry; entry = entry->next)
         st_free_table(entry->table);
     clear_case_labels(p);
+    clear_numparam_saves(p);
 #endif
 
     while (p->strterms) {
@@ -16015,11 +16049,13 @@ new_def_head(struct parser_params *p, pm_node_t *receiver, ID name,
              struct lex_context ctxt, const YYLTYPE *keyword, const YYLTYPE *operator_location, const YYLTYPE *name_location)
 {
     struct def_head *head = PM_ARENA_ALLOC(p->prism.arena, struct def_head);
+    struct numparam_save *save = numparam_push(p);
     *head = (struct def_head){
         .receiver = receiver, .name = name, .ctxt = ctxt, .keyword_loc = *keyword,
-        .numparam_save = numparam_push(p), .max_numparam = p->max_numparam,
+        .numparam_save = *save, .max_numparam = p->max_numparam,
         .operator_loc = operator_location ? *operator_location : NULL_LOC, .name_loc = *name_location
     };
+    numparam_free(p, save);
     return head;
 }
 
