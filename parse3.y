@@ -10164,6 +10164,9 @@ block_append(struct parser_params *p, pm_statements_node_t *statements, pm_node_
         statements->base.location = first ? tail :
             location_span(statements->base.location.start, PM_LOCATION_END(&tail));
         pm_node_list_open_append(&q->parser->node_chunks, &statements->body, child);
+        if (PM_NODE_TYPE_P(child, PM_PRE_EXECUTION_NODE)) {
+            statements->base.flags |= PM_STATEMENTS_FLAGS_CONTAINS_PRE_EXECUTION;
+        }
     }
     return statements;
 }
@@ -14769,11 +14772,7 @@ p3_finalize(const pm_node_t *raw, void *opaque)
       case PM_PARENTHESES_NODE: {
         pm_parentheses_node_t *n = (pm_parentheses_node_t *)node;
         if (n->body && n->body->type == PM_STATEMENTS_NODE) {
-            pm_statements_node_t *body = finish_statement_body((pm_statements_node_t *)n->body);
-            n->body = (pm_node_t *)body;
-            if (body && body->body.size > 1) {
-                node->flags |= PM_PARENTHESES_NODE_FLAGS_MULTIPLE_STATEMENTS;
-            }
+            n->body = (pm_node_t *)finish_statement_body((pm_statements_node_t *)n->body);
         }
         break;
       }
@@ -14826,14 +14825,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         if (splats > 1) {
             node->flags |= PM_ARGUMENTS_NODE_FLAGS_CONTAINS_MULTIPLE_SPLATS;
         }
-        break;
-      }
-      case PM_STATEMENTS_NODE: {
-        pm_node_list_t *body = &((pm_statements_node_t *)node)->body;
-        for (uint32_t i = 0; i < body->size; i++)
-            if (body->nodes[i]->type == PM_PRE_EXECUTION_NODE) {
-                node->flags |= PM_STATEMENTS_FLAGS_CONTAINS_PRE_EXECUTION;
-            }
         break;
       }
       case PM_INTERPOLATED_SYMBOL_NODE:
