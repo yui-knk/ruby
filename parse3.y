@@ -206,6 +206,8 @@ static pm_location_t p3_join(pm_location_t left, pm_location_t right);
 static pm_constant_id_t p3_name(struct parse3_data *q, ID id);
 static pm_constant_id_t p3_token_name(struct parse3_data *q, const struct p3_token *token);
 static pm_node_list_t p3_list(struct parse3_data *q, struct p3_sequence *sequence);
+static pm_node_list_t new_node_list(struct parser_params *p, pm_node_t *item);
+static pm_node_list_t finalize_node_list(struct parse3_data *q, pm_node_list_t *list);
 static pm_statements_node_t *p3_statements(struct parse3_data *q, pm_node_t *node);
 static pm_arguments_node_t *p3_args(struct parse3_data *q, pm_node_list_t args);
 static pm_node_t *p3_take_block(pm_arguments_node_t **arguments);
@@ -1212,7 +1214,7 @@ static struct p3_bodystmt new_bodystmt(struct parser_params *p, struct p3_statem
 
 static pm_node_t *const_decl(struct parser_params *p, pm_node_t *node, const YYLTYPE *location);
 
-static pm_node_t *new_hash(struct parser_params *p, enum p3_hash_kind kind, struct p3_sequence *elements, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_hash(struct parser_params *p, enum p3_hash_kind kind, pm_node_list_t *elements, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 
 static pm_node_t *new_defined(struct parser_params *p, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing);
 
@@ -1366,11 +1368,11 @@ new_find_pattern_tail(struct parser_params *p, pm_node_t *left, struct p3_sequen
 }
 
 static pm_hash_pattern_node_t *
-new_hash_pattern_tail(struct parser_params *p, struct p3_sequence *elements, pm_node_t *rest, const YYLTYPE *location)
+new_hash_pattern_tail(struct parser_params *p, pm_node_list_t *elements, pm_node_t *rest, const YYLTYPE *location)
 {
     struct parse3_data *q = &p->prism;
     pm_hash_pattern_node_t *node = NEW_PM_NODE(hash_pattern, HASH_PATTERN, *location);
-    node->elements = p3_list(q, elements);
+    node->elements = finalize_node_list(q, elements);
     node->rest = rest;
     return node;
 }
@@ -2027,6 +2029,9 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     if ($$) parse3_printf(p, "list(%ld)", p3_sequence_size($$));
 } <list>
 %printer {
+    if ($$.size) parse3_printf(p, "list(%u)", $$.size);
+} <node_list>
+%printer {
     parse3_printf(p, "list(%u)", $$->names.size);
 } <node_undef>
 %printer {
@@ -2104,6 +2109,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     struct def_head *def;
     struct block_exits *exits;
     struct p3_sequence *list;
+    pm_node_list_t node_list;
     struct p3_statement_list *statements;
     struct p3_bodystmt bodystmt;
     pm_array_pattern_node_t *array_pattern;
@@ -2221,7 +2227,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> f_arg_item
 %type <node> f_marg f_rest_marg
 %type <list> f_margs
-%type <list> assoc_list assocs
+%type <node_list> assoc_list assocs
 %type <node_undef> undef_list
 %type <node> assoc backref string_dvar for_var
 %type <node_args> block_param opt_block_param
@@ -2247,7 +2253,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> p_rest
 %type <node> p_value p_primitive p_variable p_var_ref p_expr_ref p_const
 %type <hash_pattern> p_kwargs
-%type <list> p_kwarg
+%type <node_list> p_kwarg
 %type <node> p_kw
 %type <id>   keyword_variable user_variable sym operation2 operation3
 %type <id>   cname fname op f_norm_arg f_bad_arg
@@ -3554,12 +3560,12 @@ aref_args	: none
                 | args trailer
                 | args ',' assocs trailer
                     {
-                        $$ = list_append(p, $1, new_hash(p, P3_BARE_ASSOC_HASH, $3, &@$, NULL, NULL), &@$);
+                        $$ = list_append(p, $1, new_hash(p, P3_BARE_ASSOC_HASH, &$3, &@$, NULL, NULL), &@$);
                     /*% ripper: args_add!($:1, bare_assoc_hash!($:3)) %*/
                     }
                 | assocs trailer
                     {
-                        $$ = new_list_with_item(p, new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL));
+                        $$ = new_list_with_item(p, new_hash(p, P3_BARE_ASSOC_HASH, &$1, &@$, NULL, NULL));
                     /*% ripper: args_add!(args_new!, bare_assoc_hash!($:1)) %*/
                     }
                 ;
@@ -3611,12 +3617,12 @@ opt_call_args	: none
                 | args ','
                 | args ',' assocs ','
                     {
-                        $$ = list_append(p, $1, new_hash(p, P3_BARE_ASSOC_HASH, $3, &@$, NULL, NULL), &@$);
+                        $$ = list_append(p, $1, new_hash(p, P3_BARE_ASSOC_HASH, &$3, &@$, NULL, NULL), &@$);
                     /*% ripper: args_add!($:1, bare_assoc_hash!($:3)) %*/
                     }
                 | assocs ','
                     {
-                        $$ = new_list_with_item(p, new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL));
+                        $$ = new_list_with_item(p, new_hash(p, P3_BARE_ASSOC_HASH, &$1, &@$, NULL, NULL));
                     /*% ripper: args_add!(args_new!, bare_assoc_hash!($:1)) %*/
                     }
                 ;
@@ -3638,13 +3644,13 @@ call_args	: value_expr(command)
                     }
                 | assocs opt_block_arg
                     {
-                        $$ = new_list_with_item(p, new_hash(p, P3_BARE_ASSOC_HASH, $1, &@$, NULL, NULL));
+                        $$ = new_list_with_item(p, new_hash(p, P3_BARE_ASSOC_HASH, &$1, &@$, NULL, NULL));
                         $$ = args_add_block(p, $$, $2, &@$);
                     /*% ripper: args_add_block!(args_add!(args_new!, bare_assoc_hash!($:1)), $:2) %*/
                     }
                 | args ',' assocs opt_block_arg
                     {
-                        $$ = list_append(p, $1, new_hash(p, P3_BARE_ASSOC_HASH, $3, &@$, NULL, NULL), &@$);
+                        $$ = list_append(p, $1, new_hash(p, P3_BARE_ASSOC_HASH, &$3, &@$, NULL, NULL), &@$);
                         $$ = args_add_block(p, $$, $4, &@$);
                     /*% ripper: args_add_block!(args_add!($:1, bare_assoc_hash!($:3)), $:4) %*/
                     }
@@ -3843,7 +3849,7 @@ primary		: inline_primary
                 }
             | tLBRACE assoc_list[list] '}'
                 {
-                    $$ = new_hash(p, P3_HASH, $list, &@$, &@1, &@3);
+                    $$ = new_hash(p, P3_HASH, &$list, &@$, &@1, &@3);
                 /*% ripper: hash!($:list) %*/
                 }
             | k_return[kw]
@@ -5017,17 +5023,17 @@ p_arg		: p_expr
 
 p_kwargs	: p_kwarg ',' p_any_kwrest
                     {
-                        $$ = new_hash_pattern_tail(p, $1, $3, &@$);
+                        $$ = new_hash_pattern_tail(p, &$1, $3, &@$);
                     /*% ripper: [$:1, $:3] %*/
                     }
                 | p_kwarg
                     {
-                        $$ = new_hash_pattern_tail(p, $1, NULL, &@$);
+                        $$ = new_hash_pattern_tail(p, &$1, NULL, &@$);
                     /*% ripper: [$:1, Qnil] %*/
                     }
                 | p_kwarg ','
                     {
-                        $$ = new_hash_pattern_tail(p, $1, NULL, &@$);
+                        $$ = new_hash_pattern_tail(p, &$1, NULL, &@$);
                     /*% ripper: [$:1, Qnil] %*/
                     }
                 | p_any_kwrest
@@ -5039,12 +5045,12 @@ p_kwargs	: p_kwarg ',' p_any_kwrest
 
 p_kwarg 	: p_kw
                     {
-                        $$ = new_list_with_item(p, $1);
+                        $$ = new_node_list(p, $1);
                     /*% ripper[brace]: [$:1] %*/
                     }
                 | p_kwarg ',' p_kw
                     {
-                        $$ = list_append(p, $1, $3, &@$);
+                        pm_node_list_open_append(&p->prism.parser->node_chunks, &$$, $3);
                     /*% ripper: rb_ary_push($:1, $:3) %*/
                     }
                 ;
@@ -5923,6 +5929,9 @@ singleton_expr	: var_ref
                 ;
 
 assoc_list	: none
+                    {
+                        $$ = (pm_node_list_t){0};
+                    }
                 | assocs trailer
                     {
                         $$ = $1;
@@ -5932,12 +5941,12 @@ assoc_list	: none
 
 assocs		: assoc
                     {
-                        $$ = new_list_with_item(p, $1);
+                        $$ = new_node_list(p, $1);
                     /*% ripper[brace]: rb_ary_new3(1, $:1) %*/
                     }
                 | assocs ',' assoc
                     {
-                        $$ = list_append(p, $1, $3, &@$);
+                        pm_node_list_open_append(&p->prism.parser->node_chunks, &$$, $3);
                     /*% ripper: rb_ary_push($:1, $:3) %*/
                     }
                 ;
@@ -11460,14 +11469,14 @@ warn_duplicate_keys(struct parser_params *p, const pm_node_list_t *elements)
 }
 
 static pm_node_t *
-new_hash(struct parser_params *p, enum p3_hash_kind kind, struct p3_sequence *elements, const YYLTYPE *location,
+new_hash(struct parser_params *p, enum p3_hash_kind kind, pm_node_list_t *elements, const YYLTYPE *location,
          const YYLTYPE *opening, const YYLTYPE *closing)
 {
     struct parse3_data *q = &p->prism;
     pm_location_t loc = *location;
     if (kind == P3_BARE_ASSOC_HASH) {
         pm_keyword_hash_node_t *n = NEW_PM_NODE(keyword_hash, KEYWORD_HASH, loc);
-        n->elements = p3_list(q, elements);
+        n->elements = finalize_node_list(q, elements);
         warn_duplicate_keys(p, &n->elements);
         if (n->elements.size) {
             n->base.location = p3_join(n->elements.nodes[0]->location,
@@ -11488,7 +11497,7 @@ new_hash(struct parser_params *p, enum p3_hash_kind kind, struct p3_sequence *el
         return (pm_node_t *)n;
     }
     pm_hash_node_t *n = NEW_PM_NODE(hash, HASH, loc);
-    n->elements = p3_list(q, elements);
+    n->elements = finalize_node_list(q, elements);
     warn_duplicate_keys(p, &n->elements);
     n->opening_loc = optional_location(opening);
     n->closing_loc = optional_location(closing);
@@ -13059,6 +13068,22 @@ p3_token_name(struct parse3_data *q, const struct p3_token *token)
         length--;
     }
     return pm_parser_constant_insert(q->parser, (const uint8_t *)token->bytes, length);
+}
+
+static pm_node_list_t
+new_node_list(struct parser_params *p, pm_node_t *item)
+{
+    pm_node_list_t list = {0};
+    pm_node_list_open_append(&p->prism.parser->node_chunks, &list, item);
+    return list;
+}
+
+static pm_node_list_t
+finalize_node_list(struct parse3_data *q, pm_node_list_t *list)
+{
+    if (!list) return (pm_node_list_t){0};
+    pm_node_list_finalize(&q->parser->node_chunks, q->arena, list);
+    return *list;
 }
 
 static pm_node_list_t
