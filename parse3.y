@@ -267,6 +267,7 @@ static pm_node_t *string_append(struct parser_params *p, pm_node_t *string, pm_n
 
 enum p3_string_literal_kind { P3_DYNA_SYMBOL, P3_REGEXP_LITERAL, P3_STRING_LITERAL, P3_XSTRING_LITERAL };
 
+static pm_node_t *dsym_node(struct parser_params *, pm_node_t *, const YYLTYPE *, const YYLTYPE *, const YYLTYPE *, const YYLTYPE *);
 static pm_node_t *new_regexp(struct parser_params *, pm_node_t *, int, const YYLTYPE *, const YYLTYPE *, const YYLTYPE *, const YYLTYPE *);
 static pm_node_t *new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, int options, const YYLTYPE *location);
 static pm_node_t *new_symbol(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *name_location);
@@ -5076,7 +5077,7 @@ p_kw_label	: tLABEL
                 | tSTRING_BEG string_contents tLABEL_END
                     {
                         YYLTYPE loc = location_span(@1.start, PM_LOCATION_END(&@3));
-                        $$ = new_string_literal(p, P3_DYNA_SYMBOL, $2, 0, &loc);
+                        $$ = dsym_node(p, $2, &loc, &@1, &@2, &@3);
                         if ($$->type != PM_SYMBOL_NODE) {
                             yyerror1(&loc, "symbol literal with interpolation is not allowed");
                             $$ = new_label(p, rb_intern_str(STR_NEW0()), &loc);
@@ -5464,7 +5465,7 @@ sym		: fname
 dsym		: tSYMBEG string_contents tSTRING_END
                     {
                         SET_LEX_STATE(EXPR_END);
-                        $$ = new_string_literal(p, P3_DYNA_SYMBOL, $2, 0, &@$);
+                        $$ = dsym_node(p, $2, &@$, &@1, &@2, &@3);
                     /*% ripper: dyna_symbol!($:2) %*/
                     }
                 ;
@@ -5961,7 +5962,8 @@ assoc		: arg_value tASSOC arg_value
                     }
                 | tSTRING_BEG string_contents tLABEL_END arg_value
                     {
-                        $$ = new_assoc(p, new_string_literal(p, P3_DYNA_SYMBOL, $2, 0, &@$), $4, NULL, &@$);
+                        YYLTYPE loc = location_span(@1.start, PM_LOCATION_END(&@3));
+                        $$ = new_assoc(p, dsym_node(p, $2, &loc, &@1, &@2, &@3), $4, NULL, &@$);
                     /*% ripper: assoc_new!(dyna_symbol!($:2), $:4) %*/
                     }
                 | tDSTAR arg_value
@@ -15648,6 +15650,12 @@ static pm_node_t *
 new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm_node_t *parts_value, int options, const YYLTYPE *location)
 {
     return new_string_literal_with_locations(p, kind, parts_value, options, location, 0, 0, 0);
+}
+
+static pm_node_t *
+dsym_node(struct parser_params *p, pm_node_t *node, const YYLTYPE *loc, const YYLTYPE *opening_loc, const YYLTYPE *content_loc, const YYLTYPE *closing_loc)
+{
+    return new_string_literal_with_locations(p, P3_DYNA_SYMBOL, node, 0, loc, opening_loc, content_loc, closing_loc);
 }
 
 static pm_node_t *
