@@ -172,7 +172,6 @@ p3_sequence_at(const struct p3_sequence *list, long i)
 }
 
 static struct p3_sequence *p3_sequence_push(struct parser_params *p, struct p3_sequence *list, pm_node_t *item);
-static struct p3_sequence *p3_sequence_unshift(struct parser_params *p, struct p3_sequence *list, pm_node_t *item);
 static struct p3_sequence *p3_sequence_concat(struct parser_params *p, struct p3_sequence *list, const struct p3_sequence *other);
 static struct p3_sequence *p3_sequence_dup(struct parser_params *p, const struct p3_sequence *list);
 static struct p3_token *p3_token_new(struct parse3_data *q, const char *bytes, size_t length, rb_encoding *encoding);
@@ -352,11 +351,11 @@ static struct p3_sequence *new_when(struct parser_params *p, struct p3_sequence 
 static struct p3_sequence *new_in(struct parser_params *p, pm_node_t *pattern, pm_node_t *body, struct p3_sequence *subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
 static pm_node_t *new_case(struct parser_params *p, pm_node_t *predicate, struct p3_sequence *conditions_value, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *end_keyword);
 static pm_node_t *new_for(struct parser_params *p, pm_node_t *index, pm_node_t *collection, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *for_keyword, const YYLTYPE *in_keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword);
-static pm_node_t *new_aryptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *pre, pm_node_t *rest_value, struct p3_sequence *post, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
-static pm_node_t *new_fndptn(struct parser_params *p, pm_node_t *constant, pm_node_t *left_value, struct p3_sequence *requireds, pm_node_t *right_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_array_pattern(struct parser_params *p, pm_node_t *constant, pm_node_t *first, pm_array_pattern_node_t *node, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_find_pattern(pm_node_t *constant, pm_find_pattern_node_t *node, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_pattern_assoc(struct parser_params *p, pm_node_t *key, pm_node_t *value);
 static pm_node_t *new_implicit_pattern_target(struct parser_params *p, ID id, const pm_symbol_node_t *key);
-static pm_node_t *new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *elements, pm_node_t *rest_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_hash_pattern(pm_node_t *constant, pm_hash_pattern_node_t *node, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *parse3_scan(struct parser_params *p, int kind, struct p3_token *raw);
 static void parse3_heredoc_start(struct parser_params *p, rb_strterm_heredoc_t *here);
 static void parse3_string_begin(struct parser_params *p);
@@ -405,9 +404,6 @@ static void parse3_error_at(struct parser_params *p, pm_location_t location, con
 #define NEW_DOT3(b, e, loc, op_loc) new_range(p, P3_DOT3, b, e, loc, op_loc)
 #define NEW_POSTEXE(b, loc, k_loc, o_loc, c_loc) new_postexe(p, b, loc, k_loc, o_loc, c_loc)
 #define NEW_SYM(name, loc, o_loc, n_loc) new_symbol(p, name, loc, o_loc, n_loc)
-#define NEW_ARYPTN(c, pre, r, post, loc, o_loc, c_loc) new_aryptn(p, c, pre, r, post, loc, o_loc, c_loc)
-#define NEW_HSHPTN(c, kw, kwrest, loc, o_loc, c_loc) new_hshptn(p, c, kw, kwrest, loc, o_loc, c_loc)
-#define NEW_FNDPTN(c, pre, a, post, loc, o_loc, c_loc) new_fndptn(p, c, pre, a, post, loc, o_loc, c_loc)
 #define NEW_ERROR(loc) new_error(p, loc)
 #define NEW_BREAK(s, loc, k_loc) new_break(p, s, loc, k_loc)
 #define NEW_NEXT(s, loc, k_loc) new_next(p, s, loc, k_loc)
@@ -530,23 +526,6 @@ struct block_exit {
 struct block_exits {
     struct block_exit *head;
     struct block_exit **tail;
-};
-
-struct p3_array_pattern_tail {
-    struct p3_sequence *pre;
-    pm_node_t *rest;
-    struct p3_sequence *post;
-};
-
-struct p3_find_pattern_tail {
-    pm_node_t *left;
-    struct p3_sequence *requireds;
-    pm_node_t *right;
-};
-
-struct p3_hash_pattern_tail {
-    struct p3_sequence *elements;
-    pm_node_t *rest;
 };
 
 struct numparam_save {
@@ -1359,49 +1338,42 @@ RUBY_FUNC_EXPORTED size_t rb_yytnamerr(struct parser_params *p, char *yyres, con
     tTOKEN_ATTRSET_BEGIN<(tok)&&(tok)<tTOKEN_ATTRSET_END ? TOKEN2ATTRSETID(tok) : \
     ((tok) / ((tok)<tPRESERVED_ID_END && ((tok)>=128 || rb_ispunct(tok)))))
 
-static struct p3_array_pattern_tail *
-new_array_pattern_tail(struct parser_params *p, struct p3_sequence *pre, pm_node_t *rest, struct p3_sequence *post)
+static pm_array_pattern_node_t *
+new_array_pattern_tail(struct parser_params *p, struct p3_sequence *pre, pm_node_t *rest, struct p3_sequence *post,
+                       const YYLTYPE *location)
 {
-    struct p3_array_pattern_tail *tail = PM_ARENA_ALLOC(p->prism.arena, struct p3_array_pattern_tail);
-    tail->pre = pre;
-    tail->rest = rest;
-    tail->post = post;
-    return tail;
-}
-
-static struct p3_find_pattern_tail *
-new_find_pattern_tail(struct parser_params *p, pm_node_t *left, struct p3_sequence *requireds, pm_node_t *right)
-{
-    struct p3_find_pattern_tail *tail = PM_ARENA_ALLOC(p->prism.arena, struct p3_find_pattern_tail);
-    tail->left = left;
-    tail->requireds = requireds;
-    tail->right = right;
-    return tail;
-}
-
-static struct p3_hash_pattern_tail *
-new_hash_pattern_tail(struct parser_params *p, struct p3_sequence *elements, pm_node_t *rest)
-{
-    struct p3_hash_pattern_tail *tail = PM_ARENA_ALLOC(p->prism.arena, struct p3_hash_pattern_tail);
-    tail->elements = elements;
-    tail->rest = rest;
-    return tail;
-}
-
-static struct p3_sequence *
-p3_pattern_prepend(struct parser_params *p, pm_node_t *pre_arg, struct p3_sequence *pre_args)
-{
-    if (pre_arg) {
-        if (pre_args) {
-            p3_sequence_unshift(p, pre_args, pre_arg);
-        }
-        else {
-            pre_args = new_list_with_item(p, pre_arg);
-        }
+    struct parse3_data *q = &p->prism;
+    pm_array_pattern_node_t *node = NEW_PM_NODE(array_pattern, ARRAY_PATTERN, *location);
+    node->requireds = p3_list(q, pre);
+    node->rest = rest;
+    node->posts = p3_list(q, post);
+    if (!rest && !node->posts.size && pre && pre->trailing_comma.length) {
+        node->rest = new_implicit_rest(p, &pre->trailing_comma);
     }
-    return pre_args;
+    return node;
 }
 
+static pm_find_pattern_node_t *
+new_find_pattern_tail(struct parser_params *p, pm_node_t *left, struct p3_sequence *requireds, pm_node_t *right,
+                      const YYLTYPE *location)
+{
+    struct parse3_data *q = &p->prism;
+    pm_find_pattern_node_t *node = NEW_PM_NODE(find_pattern, FIND_PATTERN, *location);
+    node->left = (pm_splat_node_t *)left;
+    node->requireds = p3_list(q, requireds);
+    node->right = (pm_splat_node_t *)right;
+    return node;
+}
+
+static pm_hash_pattern_node_t *
+new_hash_pattern_tail(struct parser_params *p, struct p3_sequence *elements, pm_node_t *rest, const YYLTYPE *location)
+{
+    struct parse3_data *q = &p->prism;
+    pm_hash_pattern_node_t *node = NEW_PM_NODE(hash_pattern, HASH_PATTERN, *location);
+    node->elements = p3_list(q, elements);
+    node->rest = rest;
+    return node;
+}
 
 /****** Ripper *******/
 
@@ -2126,9 +2098,9 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     struct p3_sequence *list;
     struct p3_statement_list *statements;
     struct p3_bodystmt bodystmt;
-    struct p3_array_pattern_tail *array_pattern;
-    struct p3_find_pattern_tail *find_pattern;
-    struct p3_hash_pattern_tail *hash_pattern;
+    pm_array_pattern_node_t *array_pattern;
+    pm_find_pattern_node_t *find_pattern;
+    pm_hash_pattern_node_t *hash_pattern;
     ID id;
     int num;
     st_table *tbl;
@@ -4780,28 +4752,28 @@ p_top_expr	: p_top_expr_body
 p_top_expr_body : p_expr
                 | p_expr ','
                     {
-                        struct p3_sequence *pre_args = new_list_with_item(p, $1);
-                        $$ = NEW_ARYPTN(NULL, pre_args, new_implicit_rest(p, &@2), NULL, &@$, NULL, NULL);
+                        pm_array_pattern_node_t *node = new_array_pattern_tail(p, NULL, new_implicit_rest(p, &@2), NULL, &@$);
+                        $$ = new_array_pattern(p, NULL, $1, node, &@$, NULL, NULL);
                     /*% ripper: aryptn!(Qnil, [$:1], Qnil, Qnil) %*/
                     }
                 | p_expr ',' p_args
                     {
-                        $$ = NEW_ARYPTN(NULL, p3_pattern_prepend(p, $1, $3->pre), $3->rest, $3->post, &@$, NULL, NULL);
+                        $$ = new_array_pattern(p, NULL, $1, $3, &@$, NULL, NULL);
                     /*% ripper: aryptn!(Qnil, aryptn_pre_args(p, $:1, $:3[0]), *$:3[1..2]) %*/
                     }
                 | p_find
                     {
-                        $$ = NEW_FNDPTN(NULL, $1->left, $1->requireds, $1->right, &@$, NULL, NULL);
+                        $$ = new_find_pattern(NULL, $1, &@$, NULL, NULL);
                     /*% ripper: fndptn!(Qnil, *$:1[0..2]) %*/
                     }
                 | p_args_tail
                     {
-                        $$ = NEW_ARYPTN(NULL, $1->pre, $1->rest, $1->post, &@$, NULL, NULL);
+                        $$ = new_array_pattern(p, NULL, NULL, $1, &@$, NULL, NULL);
                     /*% ripper: aryptn!(Qnil, *$:1[0..2]) %*/
                     }
                 | p_kwargs
                     {
-                        $$ = NEW_HSHPTN(NULL, $1->elements, $1->rest, &@$, NULL, NULL);
+                        $$ = new_hash_pattern(NULL, $1, &@$, NULL, NULL);
                     /*% ripper: hshptn!(Qnil, *$:1[0..1]) %*/
                     }
                 ;
@@ -4854,62 +4826,65 @@ p_expr_basic	: p_value
                 | p_const p_lparen[p_pktbl] p_args rparen
                     {
                         pop_pktbl(p, $p_pktbl);
-                        $$ = NEW_ARYPTN($p_const, $p_args->pre, $p_args->rest, $p_args->post, &@$, &@p_pktbl, &@rparen);
+                        $$ = new_array_pattern(p, $p_const, NULL, $p_args, &@$, &@p_pktbl, &@rparen);
                     /*% ripper: aryptn!($:p_const, *$:p_args[0..2]) %*/
                     }
                 | p_const p_lparen[p_pktbl] p_find rparen
                     {
                         pop_pktbl(p, $p_pktbl);
-                        $$ = NEW_FNDPTN($p_const, $p_find->left, $p_find->requireds, $p_find->right, &@$, &@p_pktbl, &@rparen);
+                        $$ = new_find_pattern($p_const, $p_find, &@$, &@p_pktbl, &@rparen);
                     /*% ripper: fndptn!($:p_const, *$:p_find[0..2]) %*/
                     }
                 | p_const p_lparen[p_pktbl] p_kwargs rparen
                     {
                         pop_pktbl(p, $p_pktbl);
-                        $$ = NEW_HSHPTN($p_const, $p_kwargs->elements, $p_kwargs->rest, &@$, &@p_pktbl, &@rparen);
+                        $$ = new_hash_pattern($p_const, $p_kwargs, &@$, &@p_pktbl, &@rparen);
                     /*% ripper: hshptn!($:p_const, *$:p_kwargs[0..1]) %*/
                     }
                 | p_const '(' rparen
                     {
-                        $$ = NEW_ARYPTN($p_const, NULL, NULL, NULL, &@$, &@2, &@rparen);
+                        pm_array_pattern_node_t *node = new_array_pattern_tail(p, NULL, NULL, NULL, &@$);
+                        $$ = new_array_pattern(p, $p_const, NULL, node, &@$, &@2, &@rparen);
                         /*% ripper: aryptn!($:p_const, Qnil, Qnil, Qnil) %*/
                     }
                 | p_const p_lbracket[p_pktbl] p_args rbracket
                     {
                         pop_pktbl(p, $p_pktbl);
-                        $$ = NEW_ARYPTN($p_const, $p_args->pre, $p_args->rest, $p_args->post, &@$, &@p_pktbl, &@rbracket);
+                        $$ = new_array_pattern(p, $p_const, NULL, $p_args, &@$, &@p_pktbl, &@rbracket);
                     /*% ripper: aryptn!($:p_const, *$:p_args[0..2]) %*/
                     }
                 | p_const p_lbracket[p_pktbl] p_find rbracket
                     {
                         pop_pktbl(p, $p_pktbl);
-                        $$ = NEW_FNDPTN($p_const, $p_find->left, $p_find->requireds, $p_find->right, &@$, &@p_pktbl, &@rbracket);
+                        $$ = new_find_pattern($p_const, $p_find, &@$, &@p_pktbl, &@rbracket);
                     /*% ripper: fndptn!($:p_const, *$:p_find[0..2]) %*/
                     }
                 | p_const p_lbracket[p_pktbl] p_kwargs rbracket
                     {
                         pop_pktbl(p, $p_pktbl);
-                        $$ = NEW_HSHPTN($p_const, $p_kwargs->elements, $p_kwargs->rest, &@$, &@p_pktbl, &@rbracket);
+                        $$ = new_hash_pattern($p_const, $p_kwargs, &@$, &@p_pktbl, &@rbracket);
                     /*% ripper: hshptn!($:p_const, *$:p_kwargs[0..1]) %*/
                     }
                 | p_const '[' rbracket
                     {
-                        $$ = NEW_ARYPTN($p_const, NULL, NULL, NULL, &@$, &@2, &@rbracket);
+                        pm_array_pattern_node_t *node = new_array_pattern_tail(p, NULL, NULL, NULL, &@$);
+                        $$ = new_array_pattern(p, $p_const, NULL, node, &@$, &@2, &@rbracket);
                     /*% ripper: aryptn!($:p_const, Qnil, Qnil, Qnil) %*/
                     }
                 | tLBRACK p_args rbracket
                     {
-                        $$ = NEW_ARYPTN(NULL, $p_args->pre, $p_args->rest, $p_args->post, &@$, &@tLBRACK, &@rbracket);
+                        $$ = new_array_pattern(p, NULL, NULL, $p_args, &@$, &@tLBRACK, &@rbracket);
                     /*% ripper: aryptn!(Qnil, *$:p_args[0..2]) %*/
                     }
                 | tLBRACK p_find rbracket
                     {
-                        $$ = NEW_FNDPTN(NULL, $p_find->left, $p_find->requireds, $p_find->right, &@$, &@tLBRACK, &@rbracket);
+                        $$ = new_find_pattern(NULL, $p_find, &@$, &@tLBRACK, &@rbracket);
                     /*% ripper: fndptn!(Qnil, *$:p_find[0..2]) %*/
                     }
                 | tLBRACK rbracket
                     {
-                        $$ = NEW_ARYPTN(NULL, NULL, NULL, NULL, &@$, &@tLBRACK, &@rbracket);
+                        pm_array_pattern_node_t *node = new_array_pattern_tail(p, NULL, NULL, NULL, &@$);
+                        $$ = new_array_pattern(p, NULL, NULL, node, &@$, &@tLBRACK, &@rbracket);
                     /*% ripper: aryptn!(Qnil, Qnil, Qnil, Qnil) %*/
                     }
                 | tLBRACE p_pktbl lex_ctxt[ctxt]
@@ -4920,12 +4895,13 @@ p_expr_basic	: p_value
                     {
                         pop_pktbl(p, $p_pktbl);
                         p->ctxt.in_kwarg = $ctxt.in_kwarg;
-                        $$ = NEW_HSHPTN(NULL, $p_kwargs->elements, $p_kwargs->rest, &@$, &@tLBRACE, &@rbrace);
+                        $$ = new_hash_pattern(NULL, $p_kwargs, &@$, &@tLBRACE, &@rbrace);
                     /*% ripper: hshptn!(Qnil, *$:p_kwargs[0..1]) %*/
                     }
                 | tLBRACE rbrace
                     {
-                        $$ = NEW_HSHPTN(NULL, NULL, NULL, &@$, &@tLBRACE, &@rbrace);
+                        pm_hash_pattern_node_t *node = new_hash_pattern_tail(p, NULL, NULL, &@$);
+                        $$ = new_hash_pattern(NULL, node, &@$, &@tLBRACE, &@rbrace);
                     /*% ripper: hshptn!(Qnil, Qnil, Qnil) %*/
                     }
                 | tLPAREN p_pktbl p_expr rparen
@@ -4938,27 +4914,27 @@ p_expr_basic	: p_value
 
 p_args		: p_expr
                     {
-                        $$ = new_array_pattern_tail(p, new_list_with_item(p, $1), NULL, NULL);
+                        $$ = new_array_pattern_tail(p, new_list_with_item(p, $1), NULL, NULL, &@$);
                     /*% ripper: [[$:1], Qnil, Qnil] %*/
                     }
                 | p_args_head
                     {
-                        $$ = new_array_pattern_tail(p, $1, NULL, NULL);
+                        $$ = new_array_pattern_tail(p, $1, NULL, NULL, &@$);
                     /*% ripper: [$:1, Qnil, Qnil] %*/
                     }
                 | p_args_head p_arg
                     {
-                        $$ = new_array_pattern_tail(p, p3_sequence_concat(p, $1, $2), NULL, NULL);
+                        $$ = new_array_pattern_tail(p, p3_sequence_concat(p, $1, $2), NULL, NULL, &@$);
                     /*% ripper: [rb_ary_concat($:1, $:2), Qnil, Qnil] %*/
                     }
                 | p_args_head p_rest
                     {
-                        $$ = new_array_pattern_tail(p, $1, $2, NULL);
+                        $$ = new_array_pattern_tail(p, $1, $2, NULL, &@$);
                     /*% ripper: [$:1, $:2, Qnil] %*/
                     }
                 | p_args_head p_rest ',' p_args_post
                     {
-                        $$ = new_array_pattern_tail(p, $1, $2, $4);
+                        $$ = new_array_pattern_tail(p, $1, $2, $4, &@$);
                     /*% ripper: [$:1, $:2, $:4] %*/
                     }
                 | p_args_tail
@@ -4979,19 +4955,19 @@ p_args_head	: p_arg ','
 
 p_args_tail	: p_rest
                     {
-                        $$ = new_array_pattern_tail(p, NULL, $1, NULL);
+                        $$ = new_array_pattern_tail(p, NULL, $1, NULL, &@$);
                     /*% ripper: [Qnil, $:1, Qnil] %*/
                     }
                 | p_rest ',' p_args_post
                     {
-                        $$ = new_array_pattern_tail(p, NULL, $1, $3);
+                        $$ = new_array_pattern_tail(p, NULL, $1, $3, &@$);
                     /*% ripper: [Qnil, $:1, $:3] %*/
                     }
                 ;
 
 p_find		: p_rest ',' p_args_post ',' p_rest
                     {
-                        $$ = new_find_pattern_tail(p, $1, $3, $5);
+                        $$ = new_find_pattern_tail(p, $1, $3, $5, &@$);
                     /*% ripper: [$:1, $:3, $:5] %*/
                     }
                 ;
@@ -5027,22 +5003,22 @@ p_arg		: p_expr
 
 p_kwargs	: p_kwarg ',' p_any_kwrest
                     {
-                        $$ = new_hash_pattern_tail(p, $1, $3);
+                        $$ = new_hash_pattern_tail(p, $1, $3, &@$);
                     /*% ripper: [$:1, $:3] %*/
                     }
                 | p_kwarg
                     {
-                        $$ = new_hash_pattern_tail(p, $1, NULL);
+                        $$ = new_hash_pattern_tail(p, $1, NULL, &@$);
                     /*% ripper: [$:1, Qnil] %*/
                     }
                 | p_kwarg ','
                     {
-                        $$ = new_hash_pattern_tail(p, $1, NULL);
+                        $$ = new_hash_pattern_tail(p, $1, NULL, &@$);
                     /*% ripper: [$:1, Qnil] %*/
                     }
                 | p_any_kwrest
                     {
-                        $$ = new_hash_pattern_tail(p, new_list(p, &@$), $1);
+                        $$ = new_hash_pattern_tail(p, NULL, $1, &@$);
                     /*% ripper: [[], $:1] %*/
                     }
                 ;
@@ -12935,17 +12911,6 @@ p3_sequence_push(struct parser_params *p, struct p3_sequence *list, pm_node_t *i
 }
 
 static struct p3_sequence *
-p3_sequence_unshift(struct parser_params *p, struct p3_sequence *list, pm_node_t *item)
-{
-    pm_location_t trailing_comma = list->trailing_comma;
-    p3_sequence_push(p, list, NULL);
-    memmove(list->nodes.nodes + 1, list->nodes.nodes, (list->nodes.size - 1) * sizeof(item));
-    list->nodes.nodes[0] = item;
-    list->trailing_comma = trailing_comma;
-    return list;
-}
-
-static struct p3_sequence *
 p3_sequence_concat(struct parser_params *p, struct p3_sequence *list, const struct p3_sequence *other)
 {
     size_t count = p3_sequence_size(other);
@@ -16425,38 +16390,28 @@ new_for(struct parser_params *p, pm_node_t *index, pm_node_t *collection, pm_nod
 }
 
 static pm_node_t *
-new_aryptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *pre, pm_node_t *rest_value,
-           struct p3_sequence *post, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing)
+new_array_pattern(struct parser_params *p, pm_node_t *constant, pm_node_t *first, pm_array_pattern_node_t *node,
+                  const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing)
 {
-    struct parse3_data *q = &p->prism;
-    pm_location_t loc = *location;
-    pm_array_pattern_node_t *n = NEW_PM_NODE(array_pattern, ARRAY_PATTERN, loc);
-    n->constant = constant;
-    n->requireds = p3_list(q, pre);
-    n->rest = rest_value;
-    n->posts = p3_list(q, post);
-    n->opening_loc = optional_location(opening);
-    n->closing_loc = optional_location(closing);
-    if (!n->rest && !n->posts.size && pre && pre->trailing_comma.length) {
-        n->rest = (pm_node_t *)NEW_PM_NODE(implicit_rest, IMPLICIT_REST, pre->trailing_comma);
+    node->constant = constant;
+    if (first) {
+        pm_node_list_prepend_finalized(p->prism.arena, &node->requireds, first);
     }
-    return (pm_node_t *)n;
+    node->base.location = *location;
+    node->opening_loc = optional_location(opening);
+    node->closing_loc = optional_location(closing);
+    return &node->base;
 }
 
 static pm_node_t *
-new_fndptn(struct parser_params *p, pm_node_t *constant, pm_node_t *left_value, struct p3_sequence *requireds,
-           pm_node_t *right_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing)
+new_find_pattern(pm_node_t *constant, pm_find_pattern_node_t *node, const YYLTYPE *location,
+                 const YYLTYPE *opening, const YYLTYPE *closing)
 {
-    struct parse3_data *q = &p->prism;
-    pm_location_t loc = *location;
-    pm_find_pattern_node_t *n = NEW_PM_NODE(find_pattern, FIND_PATTERN, loc);
-    n->constant = constant;
-    n->requireds = p3_list(q, requireds);
-    n->left = (pm_splat_node_t *)left_value;
-    n->right = (pm_splat_node_t *)right_value;
-    n->opening_loc = optional_location(opening);
-    n->closing_loc = optional_location(closing);
-    return (pm_node_t *)n;
+    node->constant = constant;
+    node->base.location = *location;
+    node->opening_loc = optional_location(opening);
+    node->closing_loc = optional_location(closing);
+    return &node->base;
 }
 
 static pm_node_t *
@@ -16479,15 +16434,10 @@ new_implicit_pattern_target(struct parser_params *p, ID id, const pm_symbol_node
 }
 
 static pm_node_t *
-new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *elements, pm_node_t *rest_value,
-           const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing)
+new_hash_pattern(pm_node_t *constant, pm_hash_pattern_node_t *n, const YYLTYPE *location,
+                 const YYLTYPE *opening, const YYLTYPE *closing)
 {
-    struct parse3_data *q = &p->prism;
-    pm_location_t loc = *location;
-    pm_hash_pattern_node_t *n = NEW_PM_NODE(hash_pattern, HASH_PATTERN, loc);
     n->constant = constant;
-    n->rest = rest_value;
-    n->elements = p3_list(q, elements);
     n->opening_loc = optional_location(opening);
     n->closing_loc = optional_location(closing);
     pm_location_t extent = n->constant ? n->constant->location : (pm_location_t){0};
@@ -16498,10 +16448,8 @@ new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *ele
     if (n->rest) {
         extent = p3_join(extent, n->rest->location);
     }
-    if (extent.length) {
-        n->base.location = extent;
-    }
-    return (pm_node_t *)n;
+    n->base.location = extent.length ? extent : *location;
+    return &n->base;
 }
 
 
