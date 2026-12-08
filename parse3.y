@@ -14853,9 +14853,6 @@ parse3_literal_flags(const pm_node_t *raw, void *opaque)
     pm_node_t *node = (pm_node_t *)raw;
     pm_visit_child_nodes(node, parse3_literal_flags, opaque);
     switch (node->type) {
-      case PM_SYMBOL_NODE:
-        node->flags |= PM_NODE_FLAG_STATIC_LITERAL;
-        break;
       case PM_ARRAY_NODE:
       case PM_HASH_NODE: {
         const pm_node_list_t *elements = node->type == PM_ARRAY_NODE ?
@@ -15668,6 +15665,7 @@ p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, pm_arr
     if (kind == P3_SYMBOLS_ADD || kind == P3_QSYMBOLS_ADD) {
         if (word->type == PM_STRING_NODE) {
             word->type = PM_SYMBOL_NODE;
+            word->flags |= PM_NODE_FLAG_STATIC_LITERAL;
         }
         else if (word->type == PM_INTERPOLATED_STRING_NODE) {
             word->type = PM_INTERPOLATED_SYMBOL_NODE;
