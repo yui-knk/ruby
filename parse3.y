@@ -114,7 +114,7 @@ struct p3_sequence {
     bool compact;
     pm_scratch_node_list_t nodes;
     pm_node_list_t finalized;
-    pm_location_t opening, closing, trailing_comma;
+    pm_location_t trailing_comma;
 };
 
 /* A Prism StatementsNode with growable storage while its grammar rule is
@@ -214,7 +214,7 @@ static pm_node_t *p3_take_block(pm_arguments_node_t **arguments);
 static pm_node_t *p3_reference(struct parser_params *p, ID id, int type, bool target, uint32_t depth, pm_location_t loc);
 static pm_multi_target_node_t *p3_multi_target(struct parse3_data *q, const struct p3_sequence *elements, pm_location_t loc);
 static pm_node_t *p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location_t loc, pm_location_t op);
-static pm_call_node_t *p3_call(struct parse3_data *q, pm_node_t *receiver, ID name, struct p3_sequence *args, pm_location_t loc);
+static pm_call_node_t *p3_call(struct parse3_data *q, pm_node_t *receiver, ID name, pm_location_t loc);
 static void p3_string_bounds(struct parse3_data *q, pm_node_t *node, pm_location_t *opening, pm_location_t *closing);
 static void cond0(struct parser_params *p, pm_node_t *node, enum cond_type type, bool top);
 static pm_node_t *p3_shareable(struct parser_params *p, pm_node_t *node, enum rb_parser_shareability shareability);
@@ -254,9 +254,9 @@ static struct p3_sequence *new_list(struct parser_params *p, const YYLTYPE *loca
 static struct p3_sequence *new_list_with_item(struct parser_params *p, pm_node_t *item);
 static pm_node_t *new_block_pass(struct parser_params *p, pm_node_t *expression, const YYLTYPE *operator, const YYLTYPE *location);
 static struct p3_sequence *args_add_block(struct parser_params *p, struct p3_sequence *arguments, pm_node_t *block, const YYLTYPE *location);
-static struct p3_sequence *arg_paren(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *opening_loc, const YYLTYPE *closing_loc);
+static pm_arguments_node_t *new_arguments(struct parser_params *p, struct p3_sequence *arguments);
 static pm_call_node_t *new_fcall(struct parser_params *p, ID name_value, const YYLTYPE *location);
-static pm_node_t *method_add_arg(struct parser_params *p, pm_node_t *call, struct p3_sequence *arguments_value, const YYLTYPE *location);
+static pm_node_t *method_add_arg(pm_node_t *call, pm_arguments_node_t *arguments, const YYLTYPE *parens);
 static int parse3_node_line(struct parser_params *p, const pm_node_t *node);
 static pm_node_t *new_capture_pattern(struct parser_params *p, pm_node_t *value, pm_node_t *target, const YYLTYPE *op_loc, const YYLTYPE *loc);
 static pm_node_t *new_alt_pattern(struct parser_params *p, pm_node_t *left, pm_node_t *right, const YYLTYPE *operator, const YYLTYPE *location);
@@ -266,7 +266,7 @@ static pm_node_t *new_no_keywords(struct parser_params *p, const YYLTYPE *locati
 enum p3_const_ref_kind { P3_CONST_PATH_FIELD, P3_CONST_PATH_REF, P3_CONST_REF, P3_TOP_CONST_FIELD, P3_TOP_CONST_REF };
 
 static pm_node_t *new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *parent, ID name, const YYLTYPE *location, const YYLTYPE *delimiter, const YYLTYPE *name_location);
-static pm_node_t *new_call(struct parser_params *p, pm_node_t *receiver, ID operator, ID name, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location);
+static pm_node_t *new_call(struct parser_params *p, pm_node_t *receiver, ID operator, ID name, pm_arguments_node_t *arguments, const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location, const YYLTYPE *parens);
 static pm_node_t *new_field(struct parser_params *p, pm_node_t *receiver_value, ID operator, ID name_value, const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location);
 
 enum p3_aref_kind { P3_AREF, P3_AREF_FIELD };
@@ -317,8 +317,8 @@ static pm_node_t *new_break(struct parser_params *p, struct p3_sequence *argumen
 static pm_node_t *new_next(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
 static pm_node_t *new_redo(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *new_retry(struct parser_params *p, const YYLTYPE *location);
-static pm_node_t *new_yield(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
-static pm_node_t *new_super(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword);
+static pm_node_t *new_yield(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_super(struct parser_params *p, pm_arguments_node_t *arguments, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *parens);
 static pm_node_t *new_zsuper(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *new_opt_arg(struct parser_params *p, ID name, pm_node_t *value, const YYLTYPE *operator, const YYLTYPE *location, const YYLTYPE *name_location);
 static pm_node_t *new_rest_arg(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
@@ -383,10 +383,10 @@ static void parse3_error_at(struct parser_params *p, pm_location_t location, con
 #define NEW_ENSURE(b, k_loc) new_ensure(p, b, k_loc)
 #define NEW_FCALL(m, loc) new_fcall(p, m, loc)
 #define NEW_VCALL(m, loc) new_vcall(p, m, loc)
-#define NEW_SUPER(a, loc, k_loc) new_super(p, a, loc, k_loc)
+#define NEW_SUPER(a, loc, k_loc, parens) new_super(p, a, loc, k_loc, parens)
 #define NEW_ZSUPER(loc) new_zsuper(p, loc)
 #define NEW_RETURN(s, loc, k_loc) new_return(p, s, loc, k_loc)
-#define NEW_YIELD(a, loc, k_loc) new_yield(p, a, loc, k_loc)
+#define NEW_YIELD(a, loc, k_loc, l_loc, r_loc) new_yield(p, a, loc, k_loc, l_loc, r_loc)
 #define NEW_CONST(i, loc, n_loc) new_const_ref(p, P3_CONST_REF, NULL, i, loc, NULL, n_loc)
 #define NEW_OPT_ARG(name, value, op_loc, loc, n_loc) new_opt_arg(p, name, value, op_loc, loc, n_loc)
 #define NEW_KW_ARG(name, value, loc, n_loc) new_kw_arg(p, name, value, loc, n_loc)
@@ -1188,7 +1188,7 @@ static pm_node_t *literal_concat(struct parser_params *p, pm_node_t *left, pm_no
 
 static pm_node_t *call_bin_op(struct parser_params *p, pm_node_t *recv, ID id, pm_node_t *arg1, const YYLTYPE *op_loc, const YYLTYPE *loc);
 static pm_node_t *call_uni_op(struct parser_params *p, ID operator, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *operator_loc, const YYLTYPE *opening, const YYLTYPE *closing);
-static pm_node_t *new_command_qcall(struct parser_params *p, ID atype, pm_node_t *recv, ID mid, struct p3_sequence *args, pm_block_node_t *block, const YYLTYPE *op_loc, const YYLTYPE *loc, const YYLTYPE *call_op_loc);
+static pm_node_t *new_command_qcall(struct parser_params *p, ID atype, pm_node_t *recv, ID mid, pm_arguments_node_t *args, pm_block_node_t *block, const YYLTYPE *op_loc, const YYLTYPE *loc, const YYLTYPE *call_op_loc, const YYLTYPE *parens);
 static pm_node_t *method_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *block, const YYLTYPE *location);
 static pm_node_t *command_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *block, const YYLTYPE *location);
 
@@ -2029,6 +2029,9 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     if ($$) parse3_printf(p, "list(%ld)", p3_sequence_size($$));
 } <list>
 %printer {
+    if (@$.length) parse3_printf(p, "list(%u)", $$ ? $$->arguments.size : 0);
+} <node_arguments>
+%printer {
     if ($$.size) parse3_printf(p, "list(%u)", $$.size);
 } <node_list>
 %printer {
@@ -2105,6 +2108,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     pm_block_node_t *node_block;
     pm_lambda_node_t *node_lambda;
     pm_parameters_node_t *node_args;
+    pm_arguments_node_t *node_arguments;
     struct numparam_save numparam_save;
     struct def_head *def;
     struct block_exits *exits;
@@ -2213,7 +2217,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <list> case_body case_args cases exc_list
 %type <list> args call_args opt_call_args
 %type <node> arg_splat
-%type <list> paren_args opt_paren_args
+%type <node_arguments> paren_args opt_paren_args
 %type <node_args> args_tail block_args_tail
 %type <list> command_args aref_args
 %type <node> opt_block_arg block_arg
@@ -2989,7 +2993,8 @@ command_call_value	: value_expr(command_call)
 block_command	: block_call
                 | block_call call_op2 operation2 command_args
                     {
-                        $$ = method_add_arg(p, new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3), $4, &@$);
+                        pm_node_t *call = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3, NULL);
+                        $$ = method_add_arg(call, new_arguments(p, $4), NULL);
                     /*% ripper: method_add_arg!(call!($:1, $:2, $:3), $:4) %*/
                     }
                 ;
@@ -3011,50 +3016,50 @@ fcall		: operation
 
 command		: fcall command_args       %prec tLOWEST
                     {
-                        $$ = method_add_arg(p, &$1->base, $2, &@$);
+                        $$ = method_add_arg(&$1->base, new_arguments(p, $2), NULL);
                     /*% ripper: command!($:1, $:2) %*/
                     }
                 | fcall command_args cmd_brace_block
                     {
-                        pm_node_t *call = method_add_arg(p, &$1->base, $2, &@$);
+                        pm_node_t *call = method_add_arg(&$1->base, new_arguments(p, $2), NULL);
                         block_dup_check(p, call, $3);
                         $$ = method_add_block(p, call, $3, &@$);
                     /*% ripper: method_add_block!(command!($:1, $:2), $:3) %*/
                     }
                 | primary_value call_op operation2 command_args	%prec tLOWEST
                     {
-                        $$ = new_command_qcall(p, $2, $1, $3, $4, 0, &@3, &@$, &@2);
+                        $$ = new_command_qcall(p, $2, $1, $3, new_arguments(p, $4), 0, &@3, &@$, &@2, NULL);
                     /*% ripper: command_call!($:1, $:2, $:3, $:4) %*/
                     }
                 | primary_value call_op operation2 command_args cmd_brace_block
                     {
-                        $$ = new_command_qcall(p, $2, $1, $3, $4, $5, &@3, &@$, &@2);
+                        $$ = new_command_qcall(p, $2, $1, $3, new_arguments(p, $4), $5, &@3, &@$, &@2, NULL);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | primary_value tCOLON2 operation2 command_args	%prec tLOWEST
                     {
-                        $$ = new_command_qcall(p, idCOLON2, $1, $3, $4, 0, &@3, &@$, &@2);
+                        $$ = new_command_qcall(p, idCOLON2, $1, $3, new_arguments(p, $4), 0, &@3, &@$, &@2, NULL);
                     /*% ripper: command_call!($:1, $:2, $:3, $:4) %*/
                     }
                 | primary_value tCOLON2 operation2 command_args cmd_brace_block
                     {
-                        $$ = new_command_qcall(p, idCOLON2, $1, $3, $4, $5, &@3, &@$, &@2);
+                        $$ = new_command_qcall(p, idCOLON2, $1, $3, new_arguments(p, $4), $5, &@3, &@$, &@2, NULL);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | primary_value tCOLON2 tCONSTANT '{' brace_body '}'
                     {
                         set_embraced_location(p, $5, &@4, &@6);
-                        $$ = new_command_qcall(p, idCOLON2, $1, $3, 0, $5, &@3, &@$, &@2);
+                        $$ = new_command_qcall(p, idCOLON2, $1, $3, 0, $5, &@3, &@$, &@2, NULL);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, Qnil), $:5) %*/
                     }
                 | keyword_super command_args
                     {
-                        $$ = NEW_SUPER($2, &@$, &@1);
+                        $$ = NEW_SUPER(new_arguments(p, $2), &@$, &@1, NULL);
                     /*% ripper: super!($:2) %*/
                     }
                 | k_yield command_args
                     {
-                        $$ = NEW_YIELD($2, &@$, &@1);
+                        $$ = NEW_YIELD($2, &@$, &@1, NULL, NULL);
                     /*% ripper: yield!($:2) %*/
                     }
                 | k_return_arg call_args
@@ -3586,30 +3591,27 @@ arg_rhs 	: arg   %prec tOP_ASGN
 
 paren_args	: '(' opt_call_args rparen
                     {
-                        $$ = arg_paren(p, $2, &@$, &@1, &@rparen);
+                        $$ = new_arguments(p, $2);
                     /*% ripper: arg_paren!($:2) %*/
                     }
                 | '(' args ',' args_forward rparen
                     {
                         check_forwarding_args(p);
 
-                        $$ = arg_paren(p, list_append(p, $2, $4, &@$), &@$, &@1, &@rparen);
+                        $$ = new_arguments(p, list_append(p, $2, $4, &@$));
                         /*% ripper: arg_paren!(args_add!($:2, $:4)) %*/
                     }
                 | '(' args_forward rparen
                     {
                         check_forwarding_args(p);
 
-                        $$ = arg_paren(p, new_list_with_item(p, $2), &@$, &@1, &@rparen);
+                        $$ = p3_args(&p->prism, pm_node_list_single(p->prism.arena, $2));
                         /*% ripper: arg_paren!($:2) %*/
                     }
                 ;
 
 opt_paren_args	: none
                 | paren_args
-                    {
-
-                    }
                 ;
 
 opt_call_args	: none
@@ -3859,17 +3861,17 @@ primary		: inline_primary
                 }
             | k_yield[kw] '('[lpar] call_args[args] rparen[rpar]
                 {
-                    $$ = NEW_YIELD(arg_paren(p, $args, &@$, &@lpar, &@rpar), &@$, &@kw);
+                    $$ = NEW_YIELD($args, &@$, &@kw, &@lpar, &@rpar);
                 /*% ripper: yield!(paren!($:args)) %*/
                 }
             | k_yield[kw] '('[lpar] rparen[rpar]
                 {
-                    $$ = NEW_YIELD(arg_paren(p, new_list(p, &@$), &@$, &@lpar, &@rpar), &@$, &@kw);
+                    $$ = NEW_YIELD(0, &@$, &@kw, &@lpar, &@rpar);
                 /*% ripper: yield!(paren!(args_new!)) %*/
                 }
             | k_yield[kw]
                 {
-                    $$ = NEW_YIELD(NULL, &@$, &@kw);
+                    $$ = NEW_YIELD(0, &@$, &@kw, NULL, NULL);
                 /*% ripper: yield0! %*/
                 }
             | keyword_defined[kw] '\n'? '(' begin_defined[ctxt] expr[arg] rparen
@@ -4553,65 +4555,65 @@ block_call	: command do_block
                     }
                 | block_call call_op2 operation2 opt_paren_args
                     {
-                        $$ = method_add_arg(p, new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3), $4, &@$);
+                        $$ = method_add_arg(new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3, NULL), $4, &@4);
                     /*% ripper: call!($:1, $:2, $:3) %*/
-                        if ($4) {
+                        if (@4.length) {
                         /*% ripper: method_add_arg!($:$, $:4) %*/
                         }
                     }
                 | block_call call_op2 operation2 opt_paren_args brace_block
                     {
-                        $$ = new_command_qcall(p, $2, $1, $3, $4, $5, &@3, &@$, &@2);
+                        $$ = new_command_qcall(p, $2, $1, $3, $4, $5, &@3, &@$, &@2, &@4);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | block_call call_op2 operation2 command_args do_block
                     {
-                        $$ = new_command_qcall(p, $2, $1, $3, $4, $5, &@3, &@$, &@2);
+                        $$ = new_command_qcall(p, $2, $1, $3, new_arguments(p, $4), $5, &@3, &@$, &@2, NULL);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | block_call call_op2 operation2 command_args cmd_brace_block
                     {
-                        $$ = new_command_qcall(p, $2, $1, $3, $4, $5, &@3, &@$, &@2);
+                        $$ = new_command_qcall(p, $2, $1, $3, new_arguments(p, $4), $5, &@3, &@$, &@2, NULL);
                     /*% ripper: method_add_block!(command_call!($:1, $:2, $:3, $:4), $:5) %*/
                     }
                 | block_call call_op2 paren_args
                     {
-                        $$ = method_add_arg(p, new_call(p, $1, $2, 0, NULL, &@$, &@2, NULL), $3, &@$);
+                        $$ = method_add_arg(new_call(p, $1, $2, 0, NULL, &@$, &@2, NULL, NULL), $3, &@3);
                     /*% ripper: method_add_arg!(call!($:1, $:2, ID2VAL(idCall)), $:3) %*/
                     }
                 ;
 
 method_call	: fcall paren_args
                     {
-                        $$ = method_add_arg(p, &$1->base, $2, &@$);
+                        $$ = method_add_arg(&$1->base, $2, &@2);
                     /*% ripper: method_add_arg!(fcall!($:1), $:2) %*/
                     }
                 | primary_value call_op operation2 opt_paren_args
                     {
-                        $$ = method_add_arg(p, new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3), $4, &@$);
+                        $$ = method_add_arg(new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3, NULL), $4, &@4);
                     /*% ripper: call!($:1, $:2, $:3) %*/
-                        if ($4) {
+                        if (@4.length) {
                         /*% ripper: method_add_arg!($:$, $:4) %*/
                         }
                     }
                 | primary_value tCOLON2 operation2 paren_args
                     {
-                        $$ = method_add_arg(p, new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3), $4, &@$);
+                        $$ = method_add_arg(new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3, NULL), $4, &@4);
                     /*% ripper: method_add_arg!(call!($:1, $:2, $:3), $:4) %*/
                     }
                 | primary_value tCOLON2 operation3
                     {
-                        $$ = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3);
+                        $$ = new_call(p, $1, $2, $3, NULL, &@$, &@2, &@3, NULL);
                     /*% ripper: call!($:1, $:2, $:3) %*/
                     }
                 | primary_value call_op2 paren_args
                     {
-                        $$ = method_add_arg(p, new_call(p, $1, $2, 0, NULL, &@$, &@2, NULL), $3, &@$);
+                        $$ = method_add_arg(new_call(p, $1, $2, 0, NULL, &@$, &@2, NULL, NULL), $3, &@3);
                     /*% ripper: method_add_arg!(call!($:1, $:2, ID2VAL(idCall)), $:3) %*/
                     }
                 | keyword_super paren_args
                     {
-                        $$ = NEW_SUPER($2, &@$, &@1);
+                        $$ = NEW_SUPER($2, &@$, &@1, &@2);
                     /*% ripper: super!($:2) %*/
                     }
                 | keyword_super
@@ -10257,7 +10259,7 @@ call_uni_op(struct parser_params *p, ID operator, pm_node_t *value, const YYLTYP
     value_expr(p, value);
     const char *op = rb_id2name(operator);
     pm_call_node_t *n =
-        p3_call(q, value, operator == idNOT ? '!' : operator, NULL, loc);
+        p3_call(q, value, operator == idNOT ? '!' : operator, loc);
     if (!value && strcmp(op, "not") == 0) {
         pm_location_t lparen = optional_location(opening);
         pm_location_t rparen = optional_location(closing);
@@ -10275,10 +10277,11 @@ call_uni_op(struct parser_params *p, ID operator, pm_node_t *value, const YYLTYP
 
 
 static pm_node_t *
-new_command_qcall(struct parser_params *p, ID atype, pm_node_t *recv, ID mid, struct p3_sequence *args,
-                  pm_block_node_t *block, const YYLTYPE *op_loc, const YYLTYPE *loc, const YYLTYPE *call_op_loc)
+new_command_qcall(struct parser_params *p, ID atype, pm_node_t *recv, ID mid, pm_arguments_node_t *args,
+                  pm_block_node_t *block, const YYLTYPE *op_loc, const YYLTYPE *loc, const YYLTYPE *call_op_loc,
+                  const YYLTYPE *parens)
 {
-    pm_node_t *ret = new_call(p, recv, atype, mid, args, loc, call_op_loc, op_loc);
+    pm_node_t *ret = new_call(p, recv, atype, mid, args, loc, call_op_loc, op_loc, parens);
     if (block) {
         block_dup_check(p, ret, block);
         ret = method_add_block(p, ret, block, loc);
@@ -12947,8 +12950,6 @@ p3_sequence_dup(struct parser_params *p, const struct p3_sequence *list)
     struct p3_sequence *copy = new_list(p, NULL);
     copy->compact = list->compact;
     p3_sequence_concat(p, copy, list);
-    copy->opening = list->opening;
-    copy->closing = list->closing;
     copy->trailing_comma = list->trailing_comma;
     return copy;
 }
@@ -13427,23 +13428,20 @@ p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location
 }
 
 static void
-argument_delimiters(const struct p3_sequence *args, pm_location_t *opening, pm_location_t *closing)
+argument_delimiters(const YYLTYPE *parens, pm_location_t *opening, pm_location_t *closing)
 {
-    if (args) {
-        *opening = args->opening;
-        *closing = args->closing;
+    if (parens && parens->length) {
+        *opening = (pm_location_t){parens->start, 1};
+        *closing = (pm_location_t){PM_LOCATION_END(parens) - 1, 1};
     }
 }
 
 static pm_call_node_t *
-p3_call(struct parse3_data *q, pm_node_t *receiver, ID name, struct p3_sequence *args, pm_location_t loc)
+p3_call(struct parse3_data *q, pm_node_t *receiver, ID name, pm_location_t loc)
 {
     pm_call_node_t *n = NEW_PM_NODE(call, CALL, loc);
     n->receiver = receiver;
     n->name = p3_name(q, name);
-    n->arguments = p3_args(q, p3_list(q, args));
-    argument_delimiters(args, &n->opening_loc, &n->closing_loc);
-    n->block = p3_take_block(&n->arguments);
     if (!receiver || receiver->type == PM_SELF_NODE) {
         n->base.flags |= PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY;
     }
@@ -15154,14 +15152,10 @@ args_add_block(struct parser_params *p, struct p3_sequence *arguments, pm_node_t
     return arguments;
 }
 
-static struct p3_sequence *
-arg_paren(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *opening_loc,
-          const YYLTYPE *closing_loc)
+static pm_arguments_node_t *
+new_arguments(struct parser_params *p, struct p3_sequence *arguments)
 {
-    if (!arguments) arguments = new_list(p, location);
-    arguments->opening = *opening_loc;
-    arguments->closing = *closing_loc;
-    return arguments;
+    return p3_args(&p->prism, p3_list(&p->prism, arguments));
 }
 
 static pm_call_node_t *
@@ -15176,12 +15170,10 @@ new_fcall(struct parser_params *p, ID name_value, const YYLTYPE *location)
 }
 
 static pm_node_t *
-method_add_arg(struct parser_params *p, pm_node_t *call, struct p3_sequence *arguments_value, const YYLTYPE *location)
+method_add_arg(pm_node_t *call, pm_arguments_node_t *arguments, const YYLTYPE *parens)
 {
-    struct parse3_data *q = &p->prism;
-    pm_location_t loc = *location;
     pm_call_node_t *n = (pm_call_node_t *)call;
-    n->arguments = p3_args(q, p3_list(q, arguments_value));
+    n->arguments = arguments;
     pm_node_t *block = p3_take_block(&n->arguments);
     if (block) {
         n->block = block;
@@ -15190,8 +15182,7 @@ method_add_arg(struct parser_params *p, pm_node_t *call, struct p3_sequence *arg
             n->arguments->base.location = p3_join(list->nodes[0]->location, list->nodes[list->size - 1]->location);
         }
     }
-    n->base.location = loc;
-    argument_delimiters(arguments_value, &n->opening_loc, &n->closing_loc);
+    argument_delimiters(parens, &n->opening_loc, &n->closing_loc);
     n->base.location = p3_join(
         n->receiver ? n->receiver->location : n->message_loc,
         p3_join(n->message_loc,
@@ -15258,12 +15249,15 @@ new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *p
 }
 
 static pm_node_t *
-new_call(struct parser_params *p, pm_node_t *receiver, ID operator, ID name, struct p3_sequence *arguments,
-         const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location)
+new_call(struct parser_params *p, pm_node_t *receiver, ID operator, ID name, pm_arguments_node_t *arguments,
+         const YYLTYPE *location, const YYLTYPE *operator_location, const YYLTYPE *name_location, const YYLTYPE *parens)
 {
     struct parse3_data *q = &p->prism;
     pm_location_t loc = *location;
-    pm_call_node_t *n = p3_call(q, receiver, name ? name : idCall, arguments, loc);
+    pm_call_node_t *n = p3_call(q, receiver, name ? name : idCall, loc);
+    n->arguments = arguments;
+    n->block = p3_take_block(&n->arguments);
+    argument_delimiters(parens, &n->opening_loc, &n->closing_loc);
     n->message_loc = optional_location(name_location);
     n->call_operator_loc = *operator_location;
     if (operator == idANDDOT) {
@@ -15334,7 +15328,9 @@ new_aref(struct parser_params *p, enum p3_aref_kind kind, pm_node_t *receiver, s
         }
         return (pm_node_t *)n;
     }
-    pm_call_node_t *n = p3_call(q, receiver, idAREF, arguments, loc);
+    pm_call_node_t *n = p3_call(q, receiver, idAREF, loc);
+    n->arguments = new_arguments(p, arguments);
+    n->block = p3_take_block(&n->arguments);
     n->opening_loc = left;
     n->closing_loc = right;
     n->message_loc = p3_join(left, right);
@@ -15892,7 +15888,7 @@ new_retry(struct parser_params *p, const YYLTYPE *location)
 }
 
 static pm_node_t *
-new_yield(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword)
+new_yield(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing)
 {
     no_blockarg(p, arguments);
 
@@ -15901,20 +15897,21 @@ new_yield(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE 
     pm_yield_node_t *n = NEW_PM_NODE(yield, YIELD, loc);
     n->arguments = p3_args(q, p3_list(q, arguments));
     n->keyword_loc = *keyword;
-    argument_delimiters(arguments, &n->lparen_loc, &n->rparen_loc);
+    n->lparen_loc = optional_location(opening);
+    n->rparen_loc = optional_location(closing);
     return (pm_node_t *)n;
 }
 
 static pm_node_t *
-new_super(struct parser_params *p, struct p3_sequence *arguments, const YYLTYPE *location, const YYLTYPE *keyword)
+new_super(struct parser_params *p, pm_arguments_node_t *arguments, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *parens)
 {
     struct parse3_data *q = &p->prism;
     pm_location_t loc = *location;
     pm_super_node_t *n = NEW_PM_NODE(super, SUPER, loc);
-    n->arguments = p3_args(q, p3_list(q, arguments));
+    n->arguments = arguments;
     n->block = p3_take_block(&n->arguments);
     n->keyword_loc = *keyword;
-    argument_delimiters(arguments, &n->lparen_loc, &n->rparen_loc);
+    argument_delimiters(parens, &n->lparen_loc, &n->rparen_loc);
     return (pm_node_t *)n;
 }
 
