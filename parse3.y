@@ -249,6 +249,7 @@ enum p3_dot2_kind { P3_DOT2, P3_DOT3 };
 static pm_node_t *new_range(struct parser_params *p, enum p3_dot2_kind kind, pm_node_t *left, pm_node_t *right, const YYLTYPE *location, const YYLTYPE *operator);
 static void set_args_parentheses(struct parser_params *p, pm_parameters_node_t *parameters, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_paren(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing, bool argument_parentheses, bool trailing_semicolon);
+static void finish_interpolated_literal(struct parser_params *p, pm_node_t *node);
 static pm_node_t *new_string_content(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *string_append(struct parser_params *p, pm_node_t *string, pm_node_t *part_value, const YYLTYPE *location);
 
@@ -5220,6 +5221,9 @@ literal		: numeric
 strings		: string
                     {
                         $$ = $1;
+                        if ($$ && $$->type == PM_INTERPOLATED_STRING_NODE) {
+                            finish_interpolated_literal(p, $$);
+                        }
                     /*% ripper: $:1 %*/
                     }
                 ;
@@ -14594,6 +14598,89 @@ finish_statement_body(pm_statements_node_t *statements)
     return statements;
 }
 
+static void
+finish_interpolated_literal(struct parser_params *p, pm_node_t *node)
+{
+    struct parse3_data *q = &p->prism;
+    pm_interpolated_string_node_t *n = (pm_interpolated_string_node_t *)node;
+    bool heredoc =
+        n->opening_loc.length >= 2 && memcmp(RSTRING_PTR(q->source) + n->opening_loc.start, "<<", 2) == 0;
+    bool dedented = heredoc && (node->flags & PM_INTERPOLATED_STRING_NODE_FLAGS_DEDENTED);
+    if (node->type == PM_INTERPOLATED_X_STRING_NODE && heredoc) {
+        if (dedented) {
+            heredoc_dedent_discard_empty_parts(q, &n->parts);
+        }
+        return;
+    }
+    bool literal = true;
+    pm_node_flags_t flags = 0;
+    if (p->frozen_string_literal == 1) {
+        flags = PM_INTERPOLATED_STRING_NODE_FLAGS_FROZEN;
+    }
+    else if (p->frozen_string_literal == 0) {
+        flags = PM_INTERPOLATED_STRING_NODE_FLAGS_MUTABLE;
+    }
+    for (uint32_t i = 0; i < n->parts.size; i++) {
+        pm_node_t *part = n->parts.nodes[i];
+        if (part->type == PM_STRING_NODE) {
+            if (!(part->flags & PM_STRING_FLAGS_FROZEN)) {
+                literal = false;
+            }
+            part->flags |= PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN;
+            if (node->type == PM_INTERPOLATED_STRING_NODE) {
+                part->flags &= ~PM_STRING_FLAGS_MUTABLE;
+            }
+        }
+        else if (part->type == PM_INTERPOLATED_STRING_NODE) {
+            if (node->type == PM_INTERPOLATED_STRING_NODE) {
+                /* Concatenation leaves literal parts to finish. Embedded expressions are already reduced. */
+                finish_interpolated_literal(p, part);
+            }
+            if (!(part->flags & PM_NODE_FLAG_STATIC_LITERAL)) {
+                literal = false;
+                flags = 0;
+            }
+        }
+        else if (part->type == PM_EMBEDDED_STATEMENTS_NODE) {
+            pm_statements_node_t *statements = ((pm_embedded_statements_node_t *)part)->statements;
+            pm_node_t *value =
+                statements && statements->body.size == 1 ? statements->body.nodes[0] : NULL;
+            if (value && value->type == PM_STRING_NODE) {
+                value->flags = (value->flags | PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN) & ~PM_STRING_FLAGS_MUTABLE;
+                if (literal) {
+                    flags = PM_INTERPOLATED_STRING_NODE_FLAGS_MUTABLE;
+                }
+            }
+            else if (value && value->type == PM_INTERPOLATED_STRING_NODE &&
+                     (value->flags & PM_NODE_FLAG_STATIC_LITERAL)) {
+                if (literal) {
+                    flags = PM_INTERPOLATED_STRING_NODE_FLAGS_MUTABLE;
+                }
+            }
+            else {
+                literal = false;
+                flags = 0;
+            }
+        }
+        else {
+            literal = false;
+            flags = 0;
+        }
+    }
+    if (node->type == PM_INTERPOLATED_STRING_NODE) {
+        node->flags &= ~(PM_NODE_FLAG_STATIC_LITERAL | PM_INTERPOLATED_STRING_NODE_FLAGS_FROZEN |
+                         PM_INTERPOLATED_STRING_NODE_FLAGS_MUTABLE);
+        node->flags |= flags;
+        if (literal) {
+            node->flags |= PM_NODE_FLAG_STATIC_LITERAL;
+        }
+        /* Dedented fragments still participate in computing the flags. */
+        if (dedented) {
+            heredoc_dedent_discard_empty_parts(q, &n->parts);
+        }
+    }
+}
+
 static pm_visit_result_t
 p3_finalize(const pm_node_t *raw, void *opaque)
 {
@@ -14751,87 +14838,13 @@ p3_finalize(const pm_node_t *raw, void *opaque)
             }
         break;
       }
-      case PM_INTERPOLATED_STRING_NODE:
       case PM_INTERPOLATED_SYMBOL_NODE:
       case PM_INTERPOLATED_X_STRING_NODE:
       case PM_INTERPOLATED_REGULAR_EXPRESSION_NODE:
-      case PM_INTERPOLATED_MATCH_LAST_LINE_NODE: {
-        pm_interpolated_string_node_t *n = (pm_interpolated_string_node_t *)node;
-        bool heredoc =
-            n->opening_loc.length >= 2 && memcmp(RSTRING_PTR(q->source) + n->opening_loc.start, "<<", 2) == 0;
+      case PM_INTERPOLATED_MATCH_LAST_LINE_NODE:
         pm_visit_child_nodes(node, p3_finalize, opaque);
-        bool dedented = heredoc && (node->flags & PM_INTERPOLATED_STRING_NODE_FLAGS_DEDENTED);
-        if (node->type == PM_INTERPOLATED_X_STRING_NODE && heredoc) {
-            if (dedented) {
-                heredoc_dedent_discard_empty_parts(q, &n->parts);
-            }
-            return PM_VISIT_SKIP;
-        }
-        bool literal = true;
-        pm_node_flags_t flags = 0;
-        if (p->frozen_string_literal == 1) {
-            flags = PM_INTERPOLATED_STRING_NODE_FLAGS_FROZEN;
-        }
-        else if (p->frozen_string_literal == 0) {
-            flags = PM_INTERPOLATED_STRING_NODE_FLAGS_MUTABLE;
-        }
-        for (uint32_t i = 0; i < n->parts.size; i++) {
-            pm_node_t *part = n->parts.nodes[i];
-            if (part->type == PM_STRING_NODE) {
-                if (!(part->flags & PM_STRING_FLAGS_FROZEN)) {
-                    literal = false;
-                }
-                part->flags |= PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN;
-                if (node->type == PM_INTERPOLATED_STRING_NODE) {
-                    part->flags &= ~PM_STRING_FLAGS_MUTABLE;
-                }
-            }
-            else if (part->type == PM_INTERPOLATED_STRING_NODE) {
-                if (!(part->flags & PM_NODE_FLAG_STATIC_LITERAL)) {
-                    literal = false;
-                    flags = 0;
-                }
-            }
-            else if (part->type == PM_EMBEDDED_STATEMENTS_NODE) {
-                pm_statements_node_t *statements = ((pm_embedded_statements_node_t *)part)->statements;
-                pm_node_t *value =
-                    statements && statements->body.size == 1 ? statements->body.nodes[0] : NULL;
-                if (value && value->type == PM_STRING_NODE) {
-                    value->flags = (value->flags | PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN) & ~PM_STRING_FLAGS_MUTABLE;
-                    if (literal) {
-                        flags = PM_INTERPOLATED_STRING_NODE_FLAGS_MUTABLE;
-                    }
-                }
-                else if (value && value->type == PM_INTERPOLATED_STRING_NODE &&
-                         (value->flags & PM_NODE_FLAG_STATIC_LITERAL)) {
-                    if (literal) {
-                        flags = PM_INTERPOLATED_STRING_NODE_FLAGS_MUTABLE;
-                    }
-                }
-                else {
-                    literal = false;
-                    flags = 0;
-                }
-            }
-            else {
-                literal = false;
-                flags = 0;
-            }
-        }
-        if (node->type == PM_INTERPOLATED_STRING_NODE) {
-            node->flags &= ~(PM_NODE_FLAG_STATIC_LITERAL | PM_INTERPOLATED_STRING_NODE_FLAGS_FROZEN |
-                             PM_INTERPOLATED_STRING_NODE_FLAGS_MUTABLE);
-            node->flags |= flags;
-            if (literal) {
-                node->flags |= PM_NODE_FLAG_STATIC_LITERAL;
-            }
-            /* Dedented fragments still participate in computing the flags. */
-            if (dedented) {
-                heredoc_dedent_discard_empty_parts(q, &n->parts);
-            }
-        }
+        finish_interpolated_literal(p, node);
         return PM_VISIT_SKIP;
-      }
       default:
         break;
     }
@@ -15670,6 +15683,9 @@ p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, pm_arr
         else if (word->type == PM_INTERPOLATED_STRING_NODE) {
             word->type = PM_INTERPOLATED_SYMBOL_NODE;
         }
+    }
+    else if (word->type == PM_INTERPOLATED_STRING_NODE) {
+        finish_interpolated_literal(p, word);
     }
     struct parse3_data *q = &p->prism;
     if (!words) words = NEW_PM_NODE(array, ARRAY, *location);
