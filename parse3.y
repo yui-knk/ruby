@@ -14936,14 +14936,6 @@ parse3_literal_flags(const pm_node_t *raw, void *opaque)
         }
         break;
       }
-      case PM_RANGE_NODE: {
-        const pm_range_node_t *range = (const pm_range_node_t *)node;
-        if ((!range->left || range->left->type == PM_NIL_NODE || range->left->type == PM_INTEGER_NODE) &&
-            (!range->right || range->right->type == PM_NIL_NODE || range->right->type == PM_INTEGER_NODE)) {
-            node->flags |= PM_NODE_FLAG_STATIC_LITERAL;
-        }
-        break;
-      }
       default:
         break;
     }
@@ -15398,6 +15390,10 @@ new_range(struct parser_params *p, enum p3_dot2_kind kind, pm_node_t *left, pm_n
                                          n->right ? n->right->location : (pm_location_t){0}));
     if (kind == P3_DOT3) {
         n->base.flags |= PM_RANGE_FLAGS_EXCLUDE_END;
+    }
+    if ((!left || left->type == PM_NIL_NODE || left->type == PM_INTEGER_NODE) &&
+        (!right || right->type == PM_NIL_NODE || right->type == PM_INTEGER_NODE)) {
+        n->base.flags |= PM_NODE_FLAG_STATIC_LITERAL;
     }
     return (pm_node_t *)n;
 }
