@@ -208,6 +208,7 @@ static pm_constant_id_t p3_token_name(struct parse3_data *q, const struct p3_tok
 static pm_node_list_t p3_list(struct parse3_data *q, struct p3_sequence *sequence);
 static pm_node_list_t new_node_list(struct parser_params *p, pm_node_t *item);
 static pm_node_list_t finalize_node_list(struct parse3_data *q, pm_node_list_t *list);
+static pm_node_list_t finalize_compact_node_list(struct parse3_data *q, pm_node_list_t *list);
 static pm_statements_node_t *p3_statements(struct parse3_data *q, pm_node_t *node);
 static pm_arguments_node_t *p3_args(struct parse3_data *q, pm_node_list_t args);
 static pm_node_t *p3_take_block(pm_arguments_node_t **arguments);
@@ -1192,7 +1193,7 @@ static pm_node_t *new_command_qcall(struct parser_params *p, ID atype, pm_node_t
 static pm_node_t *method_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *block, const YYLTYPE *location);
 static pm_node_t *command_add_block(struct parser_params *p, pm_node_t *call, pm_block_node_t *block, const YYLTYPE *location);
 
-static pm_parameters_node_t *new_args(struct parser_params *, struct p3_sequence *, pm_node_list_t *, pm_node_t *, struct p3_sequence *, pm_parameters_node_t *, const YYLTYPE *);
+static pm_parameters_node_t *new_args(struct parser_params *, pm_node_list_t *, pm_node_list_t *, pm_node_t *, pm_node_list_t *, pm_parameters_node_t *, const YYLTYPE *);
 static pm_parameters_node_t *new_args_tail(struct parser_params *p, pm_node_list_t *keywords, pm_node_t *kwrest, pm_node_t *block, const YYLTYPE *location);
 static pm_node_t *new_kw_arg(struct parser_params *p, ID name, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *name_location);
 static void check_literal_when(struct parser_params *p, pm_node_t *arg, const YYLTYPE *loc);
@@ -2236,7 +2237,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> mrhs mrhs_arg
 %type <list> mrhs_list
 %type <node_args> f_arglist f_opt_paren_args f_paren_args f_args f_empty_arg
-%type <list> f_arg
+%type <node_list> f_arg
 %type <node> f_arg_item
 %type <node> f_marg f_rest_marg
 %type <list> f_margs
@@ -4401,12 +4402,12 @@ excessed_comma	: ','
 block_param	: args-list(primary_value, opt_args_tail(block_args_tail, none))
                 | f_arg[pre] excessed_comma
                     {
-                        $$ = new_args(p, $pre, NULL, $excessed_comma, NULL, NULL, &@$);
+                        $$ = new_args(p, &$pre, NULL, $excessed_comma, NULL, NULL, &@$);
                     /*% ripper: params!($:pre, Qnil, $:excessed_comma, Qnil, Qnil, Qnil, Qnil) %*/
                     }
                 | f_arg[pre] opt_args_tail(block_args_tail, none)[tail]
                     {
-                        $$ = new_args(p, $pre, NULL, NULL, NULL, $tail, &@$);
+                        $$ = new_args(p, &$pre, NULL, NULL, NULL, $tail, &@$);
                     /*% ripper: params!($:pre, Qnil, Qnil, Qnil, *$:tail[0..2]) %*/
                     }
                 | tail-only-args(block_args_tail)
@@ -5630,32 +5631,32 @@ largs_tail	: args_tail_basic(arg_value, none)
 %rule args-list(value, tail) <node_args>
                 : f_arg[pre] ',' f_opt_arg(value)[opt] ',' f_rest_arg[rest] tail
                     {
-                        $$ = new_args(p, $pre, &$opt, $rest, NULL, $tail, &@$);
+                        $$ = new_args(p, &$pre, &$opt, $rest, NULL, $tail, &@$);
                     /*% ripper: params!($:pre, $:opt, $:rest, Qnil, *$:tail[0..2]) %*/
                     }
                 | f_arg[pre] ',' f_opt_arg(value)[opt] ',' f_rest_arg[rest] ',' f_arg[post] tail
                     {
-                        $$ = new_args(p, $pre, &$opt, $rest, $post, $tail, &@$);
+                        $$ = new_args(p, &$pre, &$opt, $rest, &$post, $tail, &@$);
                     /*% ripper: params!($:pre, $:opt, $:rest, $:post, *$:tail[0..2]) %*/
                     }
                 | f_arg[pre] ',' f_opt_arg(value)[opt] tail
                     {
-                        $$ = new_args(p, $pre, &$opt, NULL, NULL, $tail, &@$);
+                        $$ = new_args(p, &$pre, &$opt, NULL, NULL, $tail, &@$);
                     /*% ripper: params!($:pre, $:opt, Qnil, Qnil, *$:tail[0..2]) %*/
                     }
                 | f_arg[pre] ',' f_opt_arg(value)[opt] ',' f_arg[post] tail
                     {
-                        $$ = new_args(p, $pre, &$opt, NULL, $post, $tail, &@$);
+                        $$ = new_args(p, &$pre, &$opt, NULL, &$post, $tail, &@$);
                     /*% ripper: params!($:pre, $:opt, Qnil, $:post, *$:tail[0..2]) %*/
                     }
                 | f_arg[pre] ',' f_rest_arg[rest] tail
                     {
-                        $$ = new_args(p, $pre, NULL, $rest, NULL, $tail, &@$);
+                        $$ = new_args(p, &$pre, NULL, $rest, NULL, $tail, &@$);
                     /*% ripper: params!($:pre, Qnil, $:rest, Qnil, *$:tail[0..2]) %*/
                     }
                 | f_arg[pre] ',' f_rest_arg[rest] ',' f_arg[post] tail
                     {
-                        $$ = new_args(p, $pre, NULL, $rest, $post, $tail, &@$);
+                        $$ = new_args(p, &$pre, NULL, $rest, &$post, $tail, &@$);
                     /*% ripper: params!($:pre, Qnil, $:rest, $:post, *$:tail[0..2]) %*/
                     }
                 | f_opt_arg(value)[opt] ',' f_rest_arg[rest] tail
@@ -5665,7 +5666,7 @@ largs_tail	: args_tail_basic(arg_value, none)
                     }
                 | f_opt_arg(value)[opt] ',' f_rest_arg[rest] ',' f_arg[post] tail
                     {
-                        $$ = new_args(p, NULL, &$opt, $rest, $post, $tail, &@$);
+                        $$ = new_args(p, NULL, &$opt, $rest, &$post, $tail, &@$);
                     /*% ripper: params!(Qnil, $:opt, $:rest, $:post, *$:tail[0..2]) %*/
                     }
                 | f_opt_arg(value)[opt] tail
@@ -5675,7 +5676,7 @@ largs_tail	: args_tail_basic(arg_value, none)
                     }
                 | f_opt_arg(value)[opt] ',' f_arg[post] tail
                     {
-                        $$ = new_args(p, NULL, &$opt, NULL, $post, $tail, &@$);
+                        $$ = new_args(p, NULL, &$opt, NULL, &$post, $tail, &@$);
                     /*% ripper: params!(Qnil, $:opt, Qnil, $:post, *$:tail[0..2]) %*/
                     }
                 | f_rest_arg[rest] tail
@@ -5685,7 +5686,7 @@ largs_tail	: args_tail_basic(arg_value, none)
                     }
                 | f_rest_arg[rest] ',' f_arg[post] tail
                     {
-                        $$ = new_args(p, NULL, NULL, $rest, $post, $tail, &@$);
+                        $$ = new_args(p, NULL, NULL, $rest, &$post, $tail, &@$);
                     /*% ripper: params!(Qnil, Qnil, $:rest, $:post, *$:tail[0..2]) %*/
                     }
                 ;
@@ -5702,7 +5703,7 @@ largs_tail	: args_tail_basic(arg_value, none)
                 : args-list(arg_value, opt_args_tail(tail, trailing))
                 | f_arg[pre] opt_args_tail(tail, trailing)[tail]
                     {
-                        $$ = new_args(p, $pre, NULL, NULL, NULL, $tail, &@$);
+                        $$ = new_args(p, &$pre, NULL, NULL, NULL, $tail, &@$);
                     /*% ripper: params!($:pre, Qnil, Qnil, Qnil, *$:tail[0..2]) %*/
                     }
                 | tail-only-args(tail)
@@ -5795,12 +5796,12 @@ f_arg_item	: f_arg_asgn
 
 f_arg		: f_arg_item
                     {
-                        $$ = new_list_with_item(p, $1);
+                        $$ = new_node_list(p, $1);
                     /*% ripper[brace]: rb_ary_new3(1, $:1) %*/
                     }
                 | f_arg ',' f_arg_item
                     {
-                        $$ = list_append(p, $1, $3, &@$);
+                        pm_node_list_open_append(&p->prism.parser->node_chunks, &$$, $3);
                     /*% ripper: rb_ary_push($:1, $:3) %*/
                     }
                 ;
@@ -11205,19 +11206,19 @@ negate_lit(struct parser_params *p, pm_node_t *node, const YYLTYPE *loc)
 }
 
 static pm_parameters_node_t *
-new_args(struct parser_params *p, struct p3_sequence *pre, pm_node_list_t *opt, pm_node_t *rest,
-         struct p3_sequence *post, pm_parameters_node_t *tail, const YYLTYPE *location)
+new_args(struct parser_params *p, pm_node_list_t *pre, pm_node_list_t *opt, pm_node_t *rest,
+         pm_node_list_t *post, pm_parameters_node_t *tail, const YYLTYPE *location)
 {
     struct parse3_data *q = &p->prism;
     pm_parameters_node_t *node = tail ? tail : new_args_tail(p, NULL, NULL, NULL, location);
     node->base.location = *location;
-    node->requireds = p3_list(q, pre);
+    node->requireds = finalize_compact_node_list(q, pre);
     node->optionals = finalize_node_list(q, opt);
     if (rest && node->keyword_rest && node->keyword_rest->type == PM_FORWARDING_PARAMETER_NODE) {
         compile_error(p, "... after rest argument");
     }
     node->rest = rest;
-    node->posts = p3_list(q, post);
+    node->posts = finalize_compact_node_list(q, post);
     return node;
 }
 
@@ -13098,6 +13099,20 @@ finalize_node_list(struct parse3_data *q, pm_node_list_t *list)
     if (!list) return (pm_node_list_t){0};
     pm_node_list_finalize(&q->parser->node_chunks, q->arena, list);
     return *list;
+}
+
+static pm_node_list_t
+finalize_compact_node_list(struct parse3_data *q, pm_node_list_t *list)
+{
+    pm_node_list_t result = finalize_node_list(q, list);
+    uint32_t size = 0;
+    for (uint32_t i = 0; i < result.size; i++) {
+        pm_node_t *node = result.nodes[i];
+        if (node) result.nodes[size++] = node;
+    }
+    result.size = size;
+    if (!size) result.nodes = NULL;
+    return result;
 }
 
 static pm_node_list_t
@@ -16023,14 +16038,7 @@ new_block_parameters(struct parser_params *p, pm_parameters_node_t *parameters, 
     }
     n->opening_loc = optional_location(opening);
     n->closing_loc = optional_location(closing);
-    n->locals = finalize_node_list(q, locals);
-    uint32_t size = 0;
-    for (uint32_t i = 0; i < n->locals.size; i++) {
-        pm_node_t *node = n->locals.nodes[i];
-        if (node) n->locals.nodes[size++] = node;
-    }
-    n->locals.size = size;
-    if (!size) n->locals.nodes = NULL;
+    n->locals = finalize_compact_node_list(q, locals);
     return (pm_node_t *)n;
 }
 
