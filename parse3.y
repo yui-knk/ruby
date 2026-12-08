@@ -272,7 +272,6 @@ static pm_node_t *new_field(struct parser_params *p, pm_node_t *receiver_value, 
 enum p3_aref_kind { P3_AREF, P3_AREF_FIELD };
 
 static pm_node_t *new_aref(struct parser_params *p, enum p3_aref_kind kind, pm_node_t *receiver, pm_arguments_node_t *arguments, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
-static struct p3_sequence *args_add_star(struct parser_params *p, struct p3_sequence *list, pm_node_t *value, const YYLTYPE *location, const YYLTYPE *operator);
 static pm_node_t *set_mlhs_paren(pm_multi_target_node_t *node, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_array_node_t *new_array(struct parser_params *p, pm_node_t *element);
 static pm_node_t *new_rest_splat(struct parser_params *p, pm_node_t *value, const YYLTYPE *operator);
@@ -352,7 +351,7 @@ static pm_node_t *new_resbody(struct parser_params *p, pm_array_node_t *exceptio
 static pm_node_t *new_rescue_mod(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_body, const YYLTYPE *location, const YYLTYPE *keyword);
 static pm_node_t *new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *body_location, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_match(struct parser_params *p, pm_node_t *value, pm_node_t *pattern, bool required, const YYLTYPE *location, const YYLTYPE *operator);
-static pm_node_t *new_when(struct parser_params *p, struct p3_sequence *conditions, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
+static pm_node_t *new_when(struct parser_params *p, pm_node_list_t *conditions, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
 static pm_node_t *new_in(struct parser_params *p, pm_node_t *pattern, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
 static pm_node_t *new_case(struct parser_params *p, pm_node_t *predicate, pm_array_node_t *clauses, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *end_keyword);
 static pm_node_t *new_case_match(struct parser_params *p, pm_node_t *predicate, pm_array_node_t *clauses, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *end_keyword);
@@ -2237,7 +2236,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node_fcall> fcall
 %type <node> if_tail opt_else opt_rescue exc_var opt_ensure
 %type <node_array> case_body cases
-%type <list> case_args
+%type <node_list> case_args
 %type <node_array> exc_list
 %type <node_array> args aref_args
 %type <node_arguments> call_args opt_call_args command_args
@@ -4710,23 +4709,23 @@ do_body 	:   {
 case_args	: arg_value
                     {
                         check_literal_when(p, $arg_value, &@arg_value);
-                        $$ = list_append(p, new_list(p, &@$), $arg_value, &@$);
+                        $$ = new_node_list(p, $arg_value);
                     /*% ripper: args_add!(args_new!, $:arg_value) %*/
                     }
                 | tSTAR arg_value
                     {
-                        $$ = args_add_star(p, new_list(p, &@$), $arg_value, &@$, &@tSTAR);
+                        $$ = new_node_list(p, new_rest_splat(p, $arg_value, &@tSTAR));
                     /*% ripper: args_add_star!(args_new!, $:arg_value) %*/
                     }
                 | case_args[non_last_args] ',' arg_value
                     {
                         check_literal_when(p, $arg_value, &@arg_value);
-                        $$ = list_append(p, $non_last_args, $arg_value, &@$);
+                        pm_node_list_open_append(&p->prism.parser->node_chunks, &$$, $arg_value);
                     /*% ripper: args_add!($:non_last_args, $:arg_value) %*/
                     }
                 | case_args[non_last_args] ',' tSTAR arg_value
                     {
-                        $$ = args_add_star(p, $non_last_args, $arg_value, &@$, &@tSTAR);
+                        pm_node_list_open_append(&p->prism.parser->node_chunks, &$$, new_rest_splat(p, $arg_value, &@tSTAR));
                     /*% ripper: args_add_star!($:non_last_args, $:arg_value) %*/
                     }
                 ;
@@ -4735,7 +4734,7 @@ case_body	: k_when case_args then
                   compstmt(stmts)
                   cases
                     {
-                        pm_node_t *node = new_when(p, $2, &$4->node->base, &@$, &@1, THEN_LOC($3, &@3));
+                        pm_node_t *node = new_when(p, &$2, &$4->node->base, &@$, &@1, THEN_LOC($3, &@3));
                         $$ = node_array_append(p, $5, node);
                     /*% ripper: when!($:2, $:4, $:5) %*/
                     }
@@ -13045,15 +13044,6 @@ node_location(const pm_node_t *node)
 }
 
 static pm_location_t
-sequence_location(const struct p3_sequence *sequence)
-{
-    pm_location_t first = node_location(p3_sequence_at(sequence, 0));
-    pm_location_t last = node_location(p3_sequence_at(sequence, -1));
-    uint32_t start = MIN(first.start, last.start);
-    return (pm_location_t){start, MAX(first.start + first.length, last.start + last.length) - start};
-}
-
-static pm_location_t
 p3_join(pm_location_t left, pm_location_t right)
 {
     if (!left.length) {
@@ -15384,16 +15374,6 @@ new_rest_splat(struct parser_params *p, pm_node_t *value, const YYLTYPE *operato
     return new_splat(p, value, &loc, operator);
 }
 
-static struct p3_sequence *
-args_add_star(struct parser_params *p, struct p3_sequence *list, pm_node_t *value, const YYLTYPE *location,
-              const YYLTYPE *operator)
-{
-    if (!list) {
-        list = new_list_with_item(p, NULL);
-    }
-    return list_append(p, list, new_rest_splat(p, value, operator), location);
-}
-
 static pm_node_t *
 set_mlhs_paren(pm_multi_target_node_t *node, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing)
 {
@@ -16382,24 +16362,30 @@ new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *body_lo
 }
 
 static pm_node_t *
-new_when(struct parser_params *p, struct p3_sequence *conditions, pm_node_t *body,
+new_when(struct parser_params *p, pm_node_list_t *conditions, pm_node_t *body,
          const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword)
 {
     struct parse3_data *q = &p->prism;
     pm_when_node_t *n = NEW_PM_NODE(when, WHEN, *location);
-    n->conditions = p3_list(q, conditions);
+    n->conditions = finalize_node_list(q, conditions);
+    pm_node_t **nodes = n->conditions.nodes;
+    pm_location_t conditions_loc = pm_location_join(node_location(nodes[0]), node_location(nodes[n->conditions.size - 1]));
+    uint32_t size = 0;
     for (uint32_t i = 0; i < n->conditions.size; i++) {
-        if (n->conditions.nodes[i]->type == PM_STRING_NODE) {
-            n->conditions.nodes[i]->flags = (n->conditions.nodes[i]->flags |
-                                             PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN) &
-                                            ~PM_STRING_FLAGS_MUTABLE;
+        pm_node_t *node = nodes[i];
+        if (!node) continue;
+        if (node->type == PM_STRING_NODE) {
+            node->flags = (node->flags | PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN) & ~PM_STRING_FLAGS_MUTABLE;
         }
+        nodes[size++] = node;
     }
+    n->conditions.size = size;
+    if (!size) n->conditions.nodes = NULL;
     n->statements = p3_statements(q, body);
     n->when_keyword_loc = *keyword;
     n->then_keyword_loc = *then_keyword;
     n->base.location = p3_join(p3_join(n->when_keyword_loc, n->then_keyword_loc),
-                               n->statements ? n->statements->base.location : sequence_location(conditions));
+                               n->statements ? n->statements->base.location : conditions_loc);
     return &n->base;
 }
 
