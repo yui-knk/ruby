@@ -275,7 +275,7 @@ static struct p3_sequence *mlhs_add_post(struct parser_params *p, struct p3_sequ
 static pm_node_t *new_mlhs_paren(struct parser_params *p, const struct p3_sequence *elements, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_mrhs(struct parser_params *p, struct p3_sequence *elements);
 static pm_node_t *new_args_forward(struct parser_params *p, const YYLTYPE *location);
-static pm_node_t *new_array(struct parser_params *p, struct p3_sequence *elements_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_array_node_t *make_list(struct parser_params *p, pm_array_node_t *list, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_assoc(struct parser_params *p, pm_node_t *key_value, pm_node_t *value_value, const YYLTYPE *operator, const YYLTYPE *location);
 static pm_node_t *new_assoc_splat(struct parser_params *p, pm_node_t *value_value, const YYLTYPE *location, const YYLTYPE *operator);
 
@@ -298,7 +298,7 @@ static pm_node_t *new_dvar(struct parser_params *p, pm_node_t *variable, const Y
 
 enum p3_words_add_kind { P3_QSYMBOLS_ADD, P3_QWORDS_ADD, P3_SYMBOLS_ADD, P3_WORDS_ADD };
 
-static struct p3_sequence *p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, struct p3_sequence *words, pm_node_t *word, const YYLTYPE *location);
+static pm_array_node_t *p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, pm_array_node_t *words, pm_node_t *word, const YYLTYPE *location);
 
 enum p3_if_kind { P3_ELSIF, P3_IF, P3_IF_MOD, P3_IFOP };
 
@@ -2030,6 +2030,9 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     parse3_printf(p, "list(%u)", $$->names.size);
 } <node_undef>
 %printer {
+    parse3_printf(p, "list(%u)", $$ ? $$->elements.size : 0);
+} <node_array>
+%printer {
     parse3_printf(p, "list(3)");
 } <array_pattern> <find_pattern>
 %printer {
@@ -2092,6 +2095,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %union {
     pm_node_t *node;
     pm_undef_node_t *node_undef;
+    pm_array_node_t *node_array;
     pm_call_node_t *node_fcall;
     pm_block_node_t *node_block;
     pm_lambda_node_t *node_lambda;
@@ -2187,7 +2191,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> singleton singleton_expr strings string string1 xstring regexp
 %type <node> string_contents xstring_contents regexp_contents string_content
 %type <node> words symbols qwords qsymbols word
-%type <list> symbol_list word_list qword_list qsym_list
+%type <node_array> symbol_list word_list qword_list qsym_list
 %type <node> literal numeric simple_numeric ssym dsym symbol cpath
 %type <def> defn_head defs_head
 %type <ctxt> k_def
@@ -2608,7 +2612,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %rule words(begin, word_list) <node>
                 : begin ' '+ word_list tSTRING_END
                     {
-                        $$ = new_array(p, $word_list, &@$, &@begin, &@tSTRING_END);
+                        $$ = &make_list(p, $word_list, &@$, &@begin, &@tSTRING_END)->base;
                     /*% ripper: array!($:word_list) %*/
                     }
                 ;
@@ -3832,7 +3836,9 @@ primary		: inline_primary
                 }
             | tLBRACK aref_args[args] ']'
                 {
-                    $$ = new_array(p, $args, &@$, &@1, &@3);
+                    pm_array_node_t *array = make_list(p, NULL, &@$, &@1, &@3);
+                    array->elements = p3_list(&p->prism, $args);
+                    $$ = &array->base;
                 /*% ripper: array!($:args) %*/
                 }
             | tLBRACE assoc_list[list] '}'
@@ -5273,7 +5279,7 @@ words		: words(tWORDS_BEG, word_list)
 
 word_list	: /* none */
                     {
-                        $$ = new_list(p, &@$);
+                        $$ = 0;
                     /*% ripper: words_new! %*/
                     }
                 | word_list word ' '+
@@ -5300,7 +5306,7 @@ symbols 	: words(tSYMBOLS_BEG, symbol_list)
 
 symbol_list	: /* none */
                     {
-                        $$ = new_list(p, &@$);
+                        $$ = 0;
                     /*% ripper: symbols_new! %*/
                     }
                 | symbol_list word ' '+
@@ -5318,7 +5324,7 @@ qsymbols	: words(tQSYMBOLS_BEG, qsym_list)
 
 qword_list	: /* none */
                     {
-                        $$ = new_list(p, &@$);
+                        $$ = 0;
                     /*% ripper: qwords_new! %*/
                     }
                 | qword_list tSTRING_CONTENT ' '+
@@ -5330,7 +5336,7 @@ qword_list	: /* none */
 
 qsym_list	: /* none */
                     {
-                        $$ = new_list(p, &@$);
+                        $$ = 0;
                     /*% ripper: qsymbols_new! %*/
                     }
                 | qsym_list tSTRING_CONTENT ' '+
@@ -15371,20 +15377,21 @@ new_args_forward(struct parser_params *p, const YYLTYPE *location)
     return (pm_node_t *)(NEW_PM_NODE(forwarding_arguments, FORWARDING_ARGUMENTS, loc));
 }
 
-static pm_node_t *
-new_array(struct parser_params *p, struct p3_sequence *elements_value, const YYLTYPE *location, const YYLTYPE *opening,
+static pm_array_node_t *
+make_list(struct parser_params *p, pm_array_node_t *list, const YYLTYPE *location, const YYLTYPE *opening,
           const YYLTYPE *closing)
 {
     struct parse3_data *q = &p->prism;
-    pm_location_t loc = *location;
-    pm_array_node_t *n = NEW_PM_NODE(array, ARRAY, loc);
-    n->elements = p3_list(q, elements_value);
-    n->opening_loc = *opening;
-    n->closing_loc = *closing;
-    if (n->opening_loc.length && n->closing_loc.length) {
-        n->base.location = p3_join(n->opening_loc, n->closing_loc);
+    if (list) {
+        pm_node_list_finalize(&q->parser->node_chunks, q->arena, &list->elements);
     }
-    return (pm_node_t *)n;
+    else {
+        list = NEW_PM_NODE(array, ARRAY, *location);
+    }
+    list->opening_loc = *opening;
+    list->closing_loc = *closing;
+    list->base.location = opening->length && closing->length ? p3_join(*opening, *closing) : *location;
+    return list;
 }
 
 static pm_node_t *
@@ -15727,16 +15734,18 @@ new_dvar(struct parser_params *p, pm_node_t *variable, const YYLTYPE *location, 
     return (pm_node_t *)n;
 }
 
-static struct p3_sequence *
-p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, struct p3_sequence *words, pm_node_t *word, const YYLTYPE *location)
+static pm_array_node_t *
+p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, pm_array_node_t *words, pm_node_t *word, const YYLTYPE *location)
 {
-    if (word && word->type == PM_INTERPOLATED_STRING_NODE) {
+    if (!word) return words;
+
+    if (word->type == PM_INTERPOLATED_STRING_NODE) {
         pm_interpolated_string_node_t *parts = (pm_interpolated_string_node_t *)word;
         if (parts->parts.size == 1 && parts->parts.nodes[0]->type == PM_STRING_NODE) {
             word = parts->parts.nodes[0];
         }
     }
-    if (word && word->type == PM_STRING_NODE) {
+    if (word->type == PM_STRING_NODE) {
         pm_string_t *string = &((pm_string_node_t *)word)->unescaped;
         bool ascii = true;
         for (size_t i = 0; i < pm_string_length(string); i++)
@@ -15749,7 +15758,7 @@ p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, struct
                 ~(PM_STRING_FLAGS_FORCED_UTF8_ENCODING | PM_STRING_FLAGS_FORCED_BINARY_ENCODING);
         }
     }
-    if (((kind == P3_SYMBOLS_ADD) || (kind == P3_QSYMBOLS_ADD)) && word) {
+    if (kind == P3_SYMBOLS_ADD || kind == P3_QSYMBOLS_ADD) {
         if (word->type == PM_STRING_NODE) {
             word->type = PM_SYMBOL_NODE;
         }
@@ -15757,7 +15766,10 @@ p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, struct
             word->type = PM_INTERPOLATED_SYMBOL_NODE;
         }
     }
-    return list_append(p, words, word, location);
+    struct parse3_data *q = &p->prism;
+    if (!words) words = NEW_PM_NODE(array, ARRAY, *location);
+    pm_node_list_open_append(&q->parser->node_chunks, &words->elements, word);
+    return words;
 }
 
 static pm_node_t *
