@@ -142,11 +142,6 @@ struct parse3_parentheses {
     pm_location_t statement_location;
 };
 
-struct parse3_ensure {
-    pm_ensure_node_t node;
-    pm_location_t body_location;
-};
-
 struct p3_regexp_literal {
     pm_string_node_t node;
 #ifdef RIPPER
@@ -359,7 +354,7 @@ static pm_node_t *new_postexe(struct parser_params *p, pm_node_t *body, const YY
 static pm_node_t *new_alias(struct parser_params *p, pm_node_t *new_name, pm_node_t *old_name, const YYLTYPE *location, const YYLTYPE *keyword);
 static pm_node_t *new_valias(struct parser_params *p, ID new_name, pm_node_t *old_name, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *name_location);
 static pm_node_t *new_undef(struct parser_params *p, struct p3_sequence *names, const YYLTYPE *location, const YYLTYPE *keyword);
-static pm_node_t *new_ensure(struct parser_params *p, struct p3_statement_list *body, const YYLTYPE *location, const YYLTYPE *keyword);
+static pm_node_t *new_ensure(struct parser_params *p, struct p3_statement_list *body, const YYLTYPE *keyword);
 static pm_node_t *new_resbody(struct parser_params *p, struct p3_sequence *exceptions, pm_node_t *reference, pm_node_t *body, pm_node_t *subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *operator, const YYLTYPE *then_keyword);
 static pm_node_t *new_rescue_mod(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_body, const YYLTYPE *location, const YYLTYPE *keyword);
 static pm_node_t *new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *body_location, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing);
@@ -394,7 +389,7 @@ static void parse3_error_at(struct parser_params *p, pm_location_t location, con
 #define NEW_RETRY(loc) new_retry(p, loc)
 #define NEW_BEGIN(b, loc, k_loc, e_loc) new_begin(p, (b).node, &(b).statement_location, loc, k_loc, NULL, e_loc)
 #define NEW_RESBODY(a, v, ex, n, loc, k_loc, o_loc, t_loc) new_resbody(p, a, v, ex, n, loc, k_loc, o_loc, t_loc)
-#define NEW_ENSURE(b, loc, k_loc) new_ensure(p, b, loc, k_loc)
+#define NEW_ENSURE(b, k_loc) new_ensure(p, b, k_loc)
 #define NEW_FCALL(m, loc) new_fcall(p, m, loc)
 #define NEW_VCALL(m, loc) new_vcall(p, m, loc)
 #define NEW_SUPER(a, loc, k_loc) new_super(p, a, loc, k_loc)
@@ -1123,7 +1118,6 @@ set_begin_end(pm_begin_node_t *begin, pm_location_t end)
     begin->end_keyword_loc = end;
     if (begin->ensure_clause) {
         begin->ensure_clause->end_keyword_loc = end;
-        begin->ensure_clause->base.location = p3_join(begin->ensure_clause->ensure_keyword_loc, end);
     }
     if (begin->else_clause) {
         pm_location_t else_end = begin->ensure_clause ? begin->ensure_clause->ensure_keyword_loc : end;
@@ -5253,7 +5247,7 @@ exc_var		: tASSOC lhs
 opt_ensure	: k_ensure stmts terms?
                     {
                         p->ctxt.in_rescue = $1.in_rescue;
-                        $$ = NEW_ENSURE($2, &@$, &@1);
+                        $$ = NEW_ENSURE($2, &@1);
                         void_expr(p, void_stmts(p, &$2->node->base));
                     /*% ripper: ensure!($:2) %*/
                     }
@@ -14665,8 +14659,7 @@ value_expr(struct parser_params *p, pm_node_t *node)
 {
     pm_node_t *void_node = value_expr_check(p, node, NULL);
     if (void_node) {
-        const pm_location_t *location = void_node->type == PM_ENSURE_NODE ?
-            &((struct parse3_ensure *)void_node)->body_location : &void_node->location;
+        const pm_location_t *location = &void_node->location;
 #ifdef RIPPER
         yyerror1(location, "void value expression");
 #else
@@ -14770,6 +14763,11 @@ p3_finalize(const pm_node_t *raw, void *opaque)
     }
     if (scope->in_parameter_default) resolve_local_depth(node, scope);
     switch (node->type) {
+      case PM_ENSURE_NODE: {
+        pm_ensure_node_t *n = (pm_ensure_node_t *)node;
+        node->location = p3_join(n->ensure_keyword_loc, n->end_keyword_loc);
+        break;
+      }
       case PM_SYMBOL_NODE: {
         pm_symbol_node_t *symbol = (pm_symbol_node_t *)node;
         const uint8_t *bytes = pm_string_source(&symbol->unescaped);
@@ -16236,13 +16234,11 @@ new_undef(struct parser_params *p, struct p3_sequence *names, const YYLTYPE *loc
 }
 
 static pm_node_t *
-new_ensure(struct parser_params *p, struct p3_statement_list *body, const YYLTYPE *location, const YYLTYPE *keyword)
+new_ensure(struct parser_params *p, struct p3_statement_list *body, const YYLTYPE *keyword)
 {
     struct parse3_data *q = &p->prism;
-    struct parse3_ensure *ensure = (struct parse3_ensure *)
-        p3_alloc(q, PM_ENSURE_NODE, sizeof(*ensure), *location);
-    ensure->body_location = body->statement_location;
-    pm_ensure_node_t *n = &ensure->node;
+    /* Keep the ensure body span for value_expr until the public tree is finalized. */
+    pm_ensure_node_t *n = NEW_PM_NODE(ensure, ENSURE, body->statement_location);
     n->statements = p3_statements(q, &body->node->base);
     n->ensure_keyword_loc = *keyword;
     return (pm_node_t *)n;
