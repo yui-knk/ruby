@@ -251,6 +251,7 @@ static pm_array_node_t *node_array_append(struct parser_params *p, pm_array_node
 static pm_array_node_t *new_mrhs(struct parser_params *p, pm_array_node_t *array, pm_node_t *last);
 static pm_node_t *new_args_forward(struct parser_params *p, const YYLTYPE *location);
 static pm_array_node_t *make_list(struct parser_params *p, pm_array_node_t *list, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_implicit_hash_value(struct parser_params *p, ID id, const YYLTYPE *name_loc, const YYLTYPE *loc);
 static pm_node_t *new_assoc(struct parser_params *p, pm_node_t *key_value, pm_node_t *value_value, const YYLTYPE *operator, const YYLTYPE *location);
 static pm_node_t *new_assoc_splat(struct parser_params *p, pm_node_t *value_value, const YYLTYPE *location, const YYLTYPE *operator);
 
@@ -5960,7 +5961,10 @@ assoc		: arg_value tASSOC arg_value
                     }
                 | tLABEL
                     {
-                        $$ = new_assoc(p, new_label(p, $1, &@1), NULL, NULL, &@$);
+                        YYLTYPE name_loc = {@1.start, @1.length - 1};
+                        pm_node_t *key = new_label(p, $1, &@1);
+                        pm_node_t *value = new_implicit_hash_value(p, $1, &name_loc, &@$);
+                        $$ = new_assoc(p, key, value, NULL, &@$);
                     /*% ripper: assoc_new!($:1, Qnil) %*/
                     }
                 | tSTRING_BEG string_contents tLABEL_END arg_value
@@ -15336,6 +15340,17 @@ make_list(struct parser_params *p, pm_array_node_t *list, const YYLTYPE *locatio
 }
 
 static pm_node_t *
+new_implicit_hash_value(struct parser_params *p, ID id, const YYLTYPE *name_loc, const YYLTYPE *loc)
+{
+    struct parse3_data *q = &p->prism;
+    pm_implicit_node_t *implicit = NEW_PM_NODE(implicit, IMPLICIT, *loc);
+    implicit->value = gettable(p, id, name_loc);
+    if (!implicit->value) implicit->value = NEW_ERROR(name_loc);
+    implicit->value->location = *loc;
+    return &implicit->base;
+}
+
+static pm_node_t *
 new_assoc(struct parser_params *p, pm_node_t *key_value, pm_node_t *value_value, const YYLTYPE *operator, const YYLTYPE *location)
 {
     struct parse3_data *q = &p->prism;
@@ -15344,15 +15359,12 @@ new_assoc(struct parser_params *p, pm_node_t *key_value, pm_node_t *value_value,
     n->operator_loc = optional_location(operator);
     n->key = n->operator_loc.length ? key_value : p3_label(q, key_value, loc);
     n->value = value_value;
+    /* A missing explicit value can reach here during error recovery. */
     if (!n->value && n->key->type == PM_SYMBOL_NODE) {
         pm_symbol_node_t *key = (pm_symbol_node_t *)n->key;
         ID id = rb_intern3((const char *)pm_string_source(&key->unescaped),
                            pm_string_length(&key->unescaped), p->enc);
-        pm_implicit_node_t *implicit = NEW_PM_NODE(implicit, IMPLICIT, key->base.location);
-        implicit->value = gettable(p, id, &key->content_loc);
-        if (!implicit->value) implicit->value = NEW_ERROR(&key->content_loc);
-        implicit->value->location = key->base.location;
-        n->value = &implicit->base;
+        n->value = new_implicit_hash_value(p, id, &key->content_loc, &key->base.location);
     }
     n->base.location = p3_join(n->key->location, n->value ? n->value->location : loc);
     return (pm_node_t *)n;
