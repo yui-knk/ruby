@@ -325,7 +325,7 @@ static pm_node_t *new_rest_arg(struct parser_params *p, ID name_value, const YYL
 static pm_node_t *new_kwrest_arg(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
 static pm_node_t *new_block_arg(struct parser_params *p, ID name_value, const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
 static pm_node_t *new_implicit_rest(struct parser_params *p, const YYLTYPE *location);
-static pm_node_t *new_block_parameters(struct parser_params *p, pm_parameters_node_t *parameters, struct p3_sequence *locals, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_block_parameters(struct parser_params *p, pm_parameters_node_t *parameters, pm_node_list_t *locals, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 
 enum p3_brace_block_kind { P3_BRACE_BLOCK, P3_DO_BLOCK };
 
@@ -2060,6 +2060,15 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     parse3_printf(p, "%"PRIsVALUE, rb_id2str($$));
 } <id>
 %printer {
+    ID id = 0;
+    if ($$) {
+        pm_constant_id_t name = ((pm_block_local_variable_node_t *)$$)->name;
+        const pm_constant_t *constant = pm_parser_constant_at(p->prism.parser, pm_constant_id_index(name));
+        id = rb_check_id_cstr((const char *)pm_constant_start(constant), pm_constant_length(constant), p->enc);
+    }
+    parse3_printf(p, "%"PRIsVALUE, rb_id2str(id));
+} bvar
+%printer {
     switch ($$->type) {
       case PM_INTEGER_NODE:
       case PM_FLOAT_NODE:
@@ -2236,8 +2245,9 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> assoc backref string_dvar for_var
 %type <node_args> block_param opt_block_param
 %type <node> opt_block_param_def block_param_def
-%type <list> bv_decls opt_bv_decl
-%type <id> do bvar
+%type <node_list> bv_decls opt_bv_decl
+%type <id> do
+%type <node> bvar
 %type <node> lambda
 %type <node_block> brace_body do_body
 %type <node_lambda> lambda_body
@@ -4414,7 +4424,7 @@ block_param_def	: '|' opt_block_param opt_bv_decl '|'
                         p->max_numparam = ORDINAL_PARAM;
                         p->ctxt.in_argdef = 0;
 
-                        $$ = new_block_parameters(p, $2, $3, &@$, &@1, &@4);
+                        $$ = new_block_parameters(p, $2, &$3, &@$, &@1, &@4);
                     /*% ripper: block_var!($:2, $:3) %*/
                     }
                 ;
@@ -4429,7 +4439,7 @@ opt_block_param	: /* none */
 
 opt_bv_decl	: '\n'?
                     {
-                        $$ = 0;
+                        $$ = (pm_node_list_t){0};
                     /*% ripper: Qfalse %*/
                     }
                 | '\n'? ';' bv_decls '\n'?
@@ -4441,12 +4451,12 @@ opt_bv_decl	: '\n'?
 
 bv_decls	: bvar
                     {
-                        $$ = new_list_with_item(p, new_block_local(p, $1, &@1));
+                        $$ = new_node_list(p, $1);
                     /*% ripper[brace]: rb_ary_new3(1, $:1) %*/
                     }
                 | bv_decls ',' bvar
                     {
-                        $$ = list_append(p, $1, new_block_local(p, $3, &@3), &@$);
+                        pm_node_list_open_append(&p->prism.parser->node_chunks, &$$, $3);
                     /*% ripper[brace]: rb_ary_push($:1, $:3) %*/
                     }
                 ;
@@ -4454,10 +4464,13 @@ bv_decls	: bvar
 bvar		: tIDENTIFIER
                     {
                         new_bv(p, $1);
-                        $$ = $1;
+                        $$ = new_block_local(p, $1, &@$);
                     /*% ripper: $:1 %*/
                     }
                 | f_bad_arg
+                    {
+                        $$ = 0;
+                    }
                 ;
 
 max_numparam	:   {
@@ -4508,7 +4521,7 @@ f_larglist	: '(' f_largs[args] opt_bv_decl ')'
                     {
                         p->ctxt.in_argdef = 0;
                         p->max_numparam = ORDINAL_PARAM;
-                        $$ = new_block_parameters(p, $args, $opt_bv_decl, &@$, &@1, &@4);
+                        $$ = new_block_parameters(p, $args, &$opt_bv_decl, &@$, &@1, &@4);
                     /*% ripper: paren!($:args) %*/
                     }
                 | f_largs[args]
@@ -15995,7 +16008,7 @@ new_implicit_rest(struct parser_params *p, const YYLTYPE *location)
 }
 
 static pm_node_t *
-new_block_parameters(struct parser_params *p, pm_parameters_node_t *parameters, struct p3_sequence *locals,
+new_block_parameters(struct parser_params *p, pm_parameters_node_t *parameters, pm_node_list_t *locals,
                      const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing)
 {
     struct parse3_data *q = &p->prism;
@@ -16010,7 +16023,14 @@ new_block_parameters(struct parser_params *p, pm_parameters_node_t *parameters, 
     }
     n->opening_loc = optional_location(opening);
     n->closing_loc = optional_location(closing);
-    n->locals = p3_list(q, locals);
+    n->locals = finalize_node_list(q, locals);
+    uint32_t size = 0;
+    for (uint32_t i = 0; i < n->locals.size; i++) {
+        pm_node_t *node = n->locals.nodes[i];
+        if (node) n->locals.nodes[size++] = node;
+    }
+    n->locals.size = size;
+    if (!size) n->locals.nodes = NULL;
     return (pm_node_t *)n;
 }
 
