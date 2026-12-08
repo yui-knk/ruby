@@ -11175,7 +11175,6 @@ new_args(struct parser_params *p, pm_array_node_t *pre, pm_array_node_t *opt, pm
 {
     struct parse3_data *q = &p->prism;
     pm_parameters_node_t *node = tail ? tail : new_args_tail(p, NULL, NULL, NULL, location);
-    node->base.location = *location;
     node->requireds = finalize_compact_array_elements(q, pre);
     node->optionals = finalize_array_elements(q, opt);
     if (rest && node->keyword_rest && node->keyword_rest->type == PM_FORWARDING_PARAMETER_NODE) {
@@ -11183,6 +11182,24 @@ new_args(struct parser_params *p, pm_array_node_t *pre, pm_array_node_t *opt, pm
     }
     node->rest = rest;
     node->posts = finalize_compact_array_elements(q, post);
+
+    pm_location_t loc = {0};
+    const pm_node_list_t *lists[] = {&node->requireds, &node->optionals, &node->posts, &node->keywords};
+    for (size_t i = 0; i < numberof(lists); i++) {
+        for (uint32_t j = 0; j < lists[i]->size; j++) {
+            loc = p3_join(loc, lists[i]->nodes[j]->location);
+        }
+    }
+    if (node->rest) {
+        loc = p3_join(loc, node->rest->location);
+    }
+    if (node->keyword_rest) {
+        loc = p3_join(loc, node->keyword_rest->location);
+    }
+    if (node->block) {
+        loc = p3_join(loc, node->block->location);
+    }
+    node->base.location = loc;
     return node;
 }
 
@@ -14828,25 +14845,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         if (n->body && n->body->type == PM_STATEMENTS_NODE) {
             n->body = (pm_node_t *)finish_statement_body((pm_statements_node_t *)n->body);
         }
-        break;
-      }
-      case PM_PARAMETERS_NODE: {
-        pm_parameters_node_t *n = (pm_parameters_node_t *)node;
-        pm_location_t loc = {0};
-        pm_node_list_t *lists[] = {&n->requireds, &n->optionals, &n->posts, &n->keywords};
-        for (size_t i = 0; i < 4; i++)
-            for (uint32_t j = 0; j < lists[i]->size; j++)
-                loc = p3_join(loc, lists[i]->nodes[j]->location);
-        if (n->rest) {
-            loc = p3_join(loc, n->rest->location);
-        }
-        if (n->keyword_rest) {
-            loc = p3_join(loc, n->keyword_rest->location);
-        }
-        if (n->block) {
-            loc = p3_join(loc, n->block->location);
-        }
-        node->location = loc;
         break;
       }
       case PM_INTERPOLATED_SYMBOL_NODE:
