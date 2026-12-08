@@ -2103,13 +2103,13 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     pm_parameters_node_t *node_args;
     pm_arguments_node_t *node_arguments;
     pm_multi_target_node_t *node_multi_target;
+    pm_array_pattern_node_t *array_pattern;
+    pm_find_pattern_node_t *find_pattern;
+    pm_hash_pattern_node_t *hash_pattern;
     struct def_head *def;
     struct block_exits *exits;
     struct p3_statement_list *statements;
     struct p3_bodystmt bodystmt;
-    pm_array_pattern_node_t *array_pattern;
-    pm_find_pattern_node_t *find_pattern;
-    pm_hash_pattern_node_t *hash_pattern;
     ID id;
     int num;
     st_table *tbl;
