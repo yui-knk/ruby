@@ -123,7 +123,6 @@ struct parse3_statements {
     pm_statements_node_t node;
     pm_scratch_node_list_t body;
     pm_location_t statement_location;
-    uint32_t end_offset;
     bool trailing_semicolon;
 };
 
@@ -141,12 +140,6 @@ struct parse3_parentheses {
 struct parse3_ensure {
     pm_ensure_node_t node;
     pm_location_t body_location;
-    uint32_t end_offset;
-};
-
-struct parse3_rescue {
-    pm_rescue_node_t node;
-    uint32_t end_offset;
 };
 
 struct p3_regexp_literal {
@@ -222,7 +215,6 @@ static pm_constant_id_t p3_setter_name(struct parse3_data *q, const pm_constant_
 static pm_node_t *p3_alloc(struct parse3_data *q, pm_node_type_t type, size_t size, pm_location_t loc);
 static pm_location_t node_location(const pm_node_t *node);
 static pm_location_t p3_join(pm_location_t left, pm_location_t right);
-static uint32_t statement_end_offset(const YYLTYPE *terms, bool semicolon);
 static pm_constant_id_t p3_name(struct parse3_data *q, ID id);
 static pm_constant_id_t p3_token_name(struct parse3_data *q, const struct p3_token *token);
 static pm_node_list_t p3_list(struct parse3_data *q, struct p3_sequence *sequence);
@@ -362,7 +354,7 @@ static pm_node_t *new_postexe(struct parser_params *p, pm_node_t *body, const YY
 static pm_node_t *new_alias(struct parser_params *p, pm_node_t *new_name, pm_node_t *old_name, const YYLTYPE *location, const YYLTYPE *keyword);
 static pm_node_t *new_valias(struct parser_params *p, ID new_name, pm_node_t *old_name, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *name_location);
 static pm_node_t *new_undef(struct parser_params *p, struct p3_sequence *names, const YYLTYPE *location, const YYLTYPE *keyword);
-static pm_node_t *new_ensure(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, uint32_t end_offset);
+static pm_node_t *new_ensure(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword);
 static pm_node_t *new_resbody(struct parser_params *p, struct p3_sequence *exceptions, pm_node_t *reference, pm_node_t *body, pm_node_t *subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *operator, const YYLTYPE *then_keyword);
 static pm_node_t *new_rescue_mod(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_body, const YYLTYPE *location, const YYLTYPE *keyword);
 static pm_node_t *new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing);
@@ -397,7 +389,7 @@ static void parse3_error_at(struct parser_params *p, pm_location_t location, con
 #define NEW_RETRY(loc) new_retry(p, loc)
 #define NEW_BEGIN(b, loc, k_loc, e_loc) new_begin(p, b, loc, k_loc, NULL, e_loc)
 #define NEW_RESBODY(a, v, ex, n, loc, k_loc, o_loc, t_loc) new_resbody(p, a, v, ex, n, loc, k_loc, o_loc, t_loc)
-#define NEW_ENSURE(b, loc, k_loc, end) new_ensure(p, b, loc, k_loc, end)
+#define NEW_ENSURE(b, loc, k_loc) new_ensure(p, b, loc, k_loc)
 #define NEW_FCALL(m, loc) new_fcall(p, m, loc)
 #define NEW_VCALL(m, loc) new_vcall(p, m, loc)
 #define NEW_SUPER(a, loc, k_loc) new_super(p, a, loc, k_loc)
@@ -2476,7 +2468,6 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
                             void_stmts(p, $$ = $stmts);
                             struct parse3_statements *body = (struct parse3_statements *)$$;
                             body->trailing_semicolon = @2.length && $<num>2;
-                            body->end_offset = statement_end_offset(&@2, body->trailing_semicolon);
                         }
                     ;
 
@@ -5249,8 +5240,7 @@ exc_var		: tASSOC lhs
 opt_ensure	: k_ensure stmts terms?
                     {
                         p->ctxt.in_rescue = $1.in_rescue;
-                        uint32_t end = statement_end_offset(&@3, @3.length && $<num>3);
-                        $$ = NEW_ENSURE($2, &@$, &@1, end);
+                        $$ = NEW_ENSURE($2, &@$, &@1);
                         void_expr(p, void_stmts(p, $2));
                     /*% ripper: ensure!($:2) %*/
                     }
@@ -6057,6 +6047,7 @@ term		: ';'
                     }
                 | '\n'
                     {
+                        @$.length = 0;
                         token_flush(p);
                         $$ = 0;
                     }
@@ -10163,13 +10154,6 @@ newline_node(pm_node_t *node)
     return node;
 }
 
-static uint32_t
-statement_end_offset(const YYLTYPE *terms, bool semicolon)
-{
-    /* In parse.y, the newline term ends at its start. */
-    return terms->length && !semicolon ? terms->start : PM_LOCATION_END(terms);
-}
-
 static pm_location_t
 statement_location(const pm_node_t *node)
 {
@@ -12040,13 +12024,13 @@ new_bodystmt(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_value, 
     struct parse3_begin *begin = (struct parse3_begin *)p3_alloc(q, PM_BEGIN_NODE, sizeof(*begin), loc);
     pm_begin_node_t *n = &begin->node;
     if (ensure) {
-        begin->statement_location = location_span(loc.start, ((struct parse3_ensure *)ensure)->end_offset);
+        begin->statement_location = loc;
     }
     else {
         pm_location_t head = ((struct parse3_statements *)body)->statement_location;
         uint32_t end = otherwise_value ?
             PM_LOCATION_END(&((struct parse3_statements *)otherwise_value)->statement_location) :
-            ((struct parse3_rescue *)rescue_value)->end_offset;
+            PM_LOCATION_END(&loc);
         begin->statement_location = location_span(head.start, end);
     }
     n->statements = p3_statements(q, body);
@@ -16242,14 +16226,12 @@ new_undef(struct parser_params *p, struct p3_sequence *names, const YYLTYPE *loc
 }
 
 static pm_node_t *
-new_ensure(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword,
-           uint32_t end_offset)
+new_ensure(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword)
 {
     struct parse3_data *q = &p->prism;
     struct parse3_ensure *ensure = (struct parse3_ensure *)
         p3_alloc(q, PM_ENSURE_NODE, sizeof(*ensure), *location);
     ensure->body_location = ((struct parse3_statements *)body)->statement_location;
-    ensure->end_offset = end_offset;
     pm_ensure_node_t *n = &ensure->node;
     n->statements = p3_statements(q, body);
     n->ensure_keyword_loc = *keyword;
@@ -16263,11 +16245,7 @@ new_resbody(struct parser_params *p, struct p3_sequence *exceptions, pm_node_t *
 {
     struct parse3_data *q = &p->prism;
     pm_location_t loc = *location;
-    struct parse3_rescue *rescue = (struct parse3_rescue *)
-        p3_alloc(q, PM_RESCUE_NODE, sizeof(*rescue), loc);
-    rescue->end_offset = subsequent ? ((struct parse3_rescue *)subsequent)->end_offset :
-        ((struct parse3_statements *)body)->end_offset;
-    pm_rescue_node_t *n = &rescue->node;
+    pm_rescue_node_t *n = NEW_PM_NODE(rescue, RESCUE, loc);
     n->exceptions = p3_list(q, exceptions);
     n->reference = reference;
     n->statements = p3_statements(q, body);
