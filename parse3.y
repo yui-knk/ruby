@@ -354,6 +354,7 @@ static pm_node_t *new_case(struct parser_params *p, pm_node_t *predicate, struct
 static pm_node_t *new_for(struct parser_params *p, pm_node_t *index, pm_node_t *collection, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *for_keyword, const YYLTYPE *in_keyword, const YYLTYPE *do_keyword, const YYLTYPE *end_keyword);
 static pm_node_t *new_aryptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *pre, pm_node_t *rest_value, struct p3_sequence *post, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_fndptn(struct parser_params *p, pm_node_t *constant, pm_node_t *left_value, struct p3_sequence *requireds, pm_node_t *right_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_pattern_assoc(struct parser_params *p, pm_node_t *key, pm_node_t *value);
 static pm_node_t *new_implicit_pattern_target(struct parser_params *p, ID id, const pm_symbol_node_t *key);
 static pm_node_t *new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *elements, pm_node_t *rest_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *parse3_scan(struct parser_params *p, int kind, struct p3_token *raw);
@@ -546,11 +547,6 @@ struct p3_find_pattern_tail {
 struct p3_hash_pattern_tail {
     struct p3_sequence *elements;
     pm_node_t *rest;
-};
-
-struct p3_pattern_pair {
-    pm_node_t *key;
-    pm_node_t *value;
 };
 
 struct numparam_save {
@@ -2063,10 +2059,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 } <array_pattern> <find_pattern>
 %printer {
     parse3_printf(p, "list(2)");
-} <hash_pattern> <pattern_pair> case_body p_case_body
-%printer {
-    parse3_printf(p, "list(%ld)", p3_sequence_size($$) / 2);
-} p_kwarg
+} <hash_pattern> p_kw case_body p_case_body
 %printer {
     long size = p3_sequence_size($$);
     pm_node_t *node = size == 1 ? p3_sequence_at($$, 0) : NULL;
@@ -2136,7 +2129,6 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
     struct p3_array_pattern_tail *array_pattern;
     struct p3_find_pattern_tail *find_pattern;
     struct p3_hash_pattern_tail *hash_pattern;
-    struct p3_pattern_pair pattern_pair;
     ID id;
     int num;
     st_table *tbl;
@@ -2275,7 +2267,7 @@ rb_parser_enc_str_buf_cat(struct parser_params *p, rb_parser_string_t *str, cons
 %type <node> p_value p_primitive p_variable p_var_ref p_expr_ref p_const
 %type <hash_pattern> p_kwargs
 %type <list> p_kwarg
-%type <pattern_pair> p_kw
+%type <node> p_kw
 %type <id>   keyword_variable user_variable sym operation2 operation3
 %type <id>   cname fname op f_norm_arg f_bad_arg
 %type <node> f_rest_arg f_block_arg opt_comma
@@ -5057,14 +5049,12 @@ p_kwargs	: p_kwarg ',' p_any_kwrest
 
 p_kwarg 	: p_kw
                     {
-                        $$ = new_list_with_item(p, $1.key);
-                        list_append(p, $$, $1.value, &@$);
+                        $$ = new_list_with_item(p, $1);
                     /*% ripper[brace]: [$:1] %*/
                     }
                 | p_kwarg ',' p_kw
                     {
-                        $$ = list_append(p, $1, $3.key, &@$);
-                        list_append(p, $$, $3.value, &@$);
+                        $$ = list_append(p, $1, $3, &@$);
                     /*% ripper: rb_ary_push($:1, $:3) %*/
                     }
                 ;
@@ -5072,7 +5062,7 @@ p_kwarg 	: p_kw
 p_kw		: p_kw_label p_expr
                     {
                         error_duplicate_pattern_key(p, rb_intern_str(pattern_key_string(p, $1)), &@1);
-                        $$ = (struct p3_pattern_pair){$1, $2};
+                        $$ = new_pattern_assoc(p, $1, $2);
                     /*% ripper: [$:1, $:2] %*/
                     }
                 | p_kw_label
@@ -5084,7 +5074,7 @@ p_kw		: p_kw_label p_expr
                         }
                         error_duplicate_pattern_variable(p, id, &@1);
                         pm_node_t *target = new_implicit_pattern_target(p, id, (pm_symbol_node_t *)$1);
-                        $$ = (struct p3_pattern_pair){$1, target};
+                        $$ = new_pattern_assoc(p, $1, target);
                     /*% ripper: [$:1, Qnil] %*/
                     }
                 ;
@@ -16470,6 +16460,16 @@ new_fndptn(struct parser_params *p, pm_node_t *constant, pm_node_t *left_value, 
 }
 
 static pm_node_t *
+new_pattern_assoc(struct parser_params *p, pm_node_t *key, pm_node_t *value)
+{
+    struct parse3_data *q = &p->prism;
+    pm_assoc_node_t *assoc = NEW_PM_NODE(assoc, ASSOC, p3_join(key->location, node_location(value)));
+    assoc->key = key;
+    assoc->value = value;
+    return &assoc->base;
+}
+
+static pm_node_t *
 new_implicit_pattern_target(struct parser_params *p, ID id, const pm_symbol_node_t *key)
 {
     struct parse3_data *q = &p->prism;
@@ -16487,14 +16487,7 @@ new_hshptn(struct parser_params *p, pm_node_t *constant, struct p3_sequence *ele
     pm_hash_pattern_node_t *n = NEW_PM_NODE(hash_pattern, HASH_PATTERN, loc);
     n->constant = constant;
     n->rest = rest_value;
-    for (long i = 0; i < p3_sequence_size(elements); i += 2) {
-        pm_node_t *key = p3_sequence_at(elements, i);
-        pm_node_t *value = p3_sequence_at(elements, i + 1);
-        pm_assoc_node_t *assoc = NEW_PM_NODE(assoc, ASSOC, p3_join(key->location, node_location(value)));
-        assoc->key = key;
-        assoc->value = value;
-        pm_node_list_append(q->arena, &n->elements, &assoc->base);
-    }
+    n->elements = p3_list(q, elements);
     n->opening_loc = optional_location(opening);
     n->closing_loc = optional_location(closing);
     pm_location_t extent = n->constant ? n->constant->location : (pm_location_t){0};
