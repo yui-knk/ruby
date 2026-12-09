@@ -1202,7 +1202,7 @@ static pm_node_t *match_op(struct parser_params *p, pm_node_t *node1, pm_node_t 
 
 static void reg_fragment_setenc(struct parser_params* p, rb_parser_string_t *str, int options);
 
-static pm_node_t *heredoc_dedent(struct parser_params *p, pm_node_t *string, int indent, const YYLTYPE *location);
+static pm_node_t *heredoc_dedent(struct parser_params *p, pm_node_t *string, const YYLTYPE *location);
 
 
 #ifdef RIPPER
@@ -5245,7 +5245,7 @@ string		: tCHAR
 
 string1		: tSTRING_BEG string_contents tSTRING_END
                     {
-                        $$ = new_string_literal(p, P3_STRING_LITERAL, heredoc_dedent(p, $2, p->heredoc_indent, &@$), 0, &@$);
+                        $$ = new_string_literal(p, P3_STRING_LITERAL, heredoc_dedent(p, $2, &@$), 0, &@$);
                     /*% ripper: $:2 %*/
                         if (p->heredoc_indent > 0) {
                         /*% ripper: heredoc_dedent!($:$, INT2NUM(%{p->heredoc_indent})) %*/
@@ -5257,7 +5257,7 @@ string1		: tSTRING_BEG string_contents tSTRING_END
 
 xstring		: tXSTRING_BEG xstring_contents tSTRING_END
                     {
-                        $$ = new_string_literal(p, P3_XSTRING_LITERAL, heredoc_dedent(p, $2, p->heredoc_indent, &@$), 0, &@$);
+                        $$ = new_string_literal(p, P3_XSTRING_LITERAL, heredoc_dedent(p, $2, &@$), 0, &@$);
                     /*% ripper: $:2 %*/
                         if (p->heredoc_indent > 0) {
                         /*% ripper: heredoc_dedent!($:$, INT2NUM(%{p->heredoc_indent})) %*/
@@ -7751,61 +7751,6 @@ dedent_string(struct parser_params *p, rb_parser_string_t *string, int width)
     return i;
 }
 
-struct p3_indent_width {
-    struct parse3_data *data;
-    int width;
-};
-
-static pm_visit_result_t
-p3_indent_source(const pm_node_t *node, void *opaque)
-{
-    struct p3_indent_width *state = opaque;
-    const char *source = RSTRING_PTR(state->data->source);
-    uint32_t size = (uint32_t)RSTRING_LEN(state->data->source);
-    if (node->type == PM_EMBEDDED_STATEMENTS_NODE || node->type == PM_EMBEDDED_VARIABLE_NODE) {
-        uint32_t start = node->location.start;
-        if (start == 0 || source[start - 1] == '\n') {
-            state->width = 0;
-        }
-        return PM_VISIT_SKIP;
-    }
-    if (node->type != PM_STRING_NODE) {
-        return PM_VISIT_DESCEND;
-    }
-    const pm_string_node_t *string = (const pm_string_node_t *)node;
-    uint32_t start = string->content_loc.start, end = start + string->content_loc.length;
-    if (end > size) {
-        end = size;
-    }
-    while (start < end) {
-        if (start == 0 || source[start - 1] == '\n') {
-            uint32_t cursor = start;
-            int column = 0;
-            while (cursor < size) {
-                if (source[cursor] == ' ') {
-                    column++;
-                }
-                else if (source[cursor] == '\t') {
-                    column = (column / 8 + 1) * 8;
-                }
-                else {
-                    break;
-                }
-                cursor++;
-            }
-            if (cursor < size && source[cursor] != '\n' && source[cursor] != '\r' && column < state->width) {
-                state->width = column;
-            }
-        }
-        const char *newline = memchr(source + start, '\n', end - start);
-        if (!newline) {
-            break;
-        }
-        start = (uint32_t)(newline - source) + 1;
-    }
-    return PM_VISIT_SKIP;
-}
-
 static void
 p3_dedent_text(struct parse3_data *q, pm_node_t *node, int width)
 {
@@ -7836,21 +7781,6 @@ p3_dedent_text(struct parse3_data *q, pm_node_t *node, int width)
     pm_string_init(&string->unescaped, source + offset, size - offset);
 }
 
-static pm_visit_result_t
-p3_dedent_physical(const pm_node_t *raw, void *opaque)
-{
-    struct p3_indent_width *state = opaque;
-    pm_node_t *node = (pm_node_t *)raw;
-    if (node->type == PM_EMBEDDED_STATEMENTS_NODE || node->type == PM_EMBEDDED_VARIABLE_NODE) {
-        return PM_VISIT_SKIP;
-    }
-    if (node->type == PM_STRING_NODE) {
-        p3_dedent_text(state->data, node, state->width);
-        return PM_VISIT_SKIP;
-    }
-    return PM_VISIT_DESCEND;
-}
-
 static void
 heredoc_dedent_discard_empty_parts(struct parse3_data *q, pm_node_list_t *parts)
 {
@@ -7870,7 +7800,7 @@ heredoc_dedent_discard_empty_parts(struct parse3_data *q, pm_node_list_t *parts)
 }
 
 static pm_node_t *
-heredoc_dedent(struct parser_params *p, pm_node_t *string, int indent, const YYLTYPE *location)
+heredoc_dedent(struct parser_params *p, pm_node_t *string, const YYLTYPE *location)
 {
     struct parse3_data *q = &p->prism;
     pm_location_t loc = *location;
@@ -7884,17 +7814,21 @@ heredoc_dedent(struct parser_params *p, pm_node_t *string, int indent, const YYL
     p3_string_bounds(q, &marker, &opening, &closing);
     bool squiggly = opening.length >= 3 && memcmp(RSTRING_PTR(q->source) + opening.start, "<<~", 3) == 0;
     if (squiggly) {
-        struct p3_indent_width state = {q, INT_MAX};
-        pm_visit_node(root, p3_indent_source, &state);
-        pm_visit_node(root, p3_dedent_physical, &state);
+        int indent = p->heredoc_indent;
         if (root->type == PM_INTERPOLATED_STRING_NODE) {
             pm_node_list_t *parts = &((pm_interpolated_string_node_t *)root)->parts;
+            for (size_t i = 0; i < parts->size; i++) {
+                p3_dedent_text(q, parts->nodes[i], indent);
+            }
             if (parts->size > 1) {
                 root->flags |= PM_INTERPOLATED_STRING_NODE_FLAGS_DEDENTED;
             }
             else {
                 heredoc_dedent_discard_empty_parts(q, parts);
             }
+        }
+        else {
+            p3_dedent_text(q, root, indent);
         }
     }
     return string;
