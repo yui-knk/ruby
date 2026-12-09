@@ -10136,7 +10136,7 @@ statement_location(const pm_node_t *node)
 {
     switch (node->type) {
       case PM_BEGIN_NODE:
-        return ((const pm_begin_node_t *)node)->statements->base.location;
+        return node_location((const pm_node_t *)((const pm_begin_node_t *)node)->statements);
       case PM_PARENTHESES_NODE: {
         const pm_node_t *body = ((const pm_parentheses_node_t *)node)->body;
         return body && body->type == PM_STATEMENTS_NODE ? body->location : node->location;
@@ -12019,8 +12019,7 @@ new_bodystmt(struct parser_params *p, pm_statements_node_t *body, pm_node_t *res
             PM_LOCATION_END(&loc);
         *location = location_span(head.start, end);
     }
-    statement_body(body);
-    n->statements = body;
+    n->statements = p3_statements(q, statement_body(body));
     n->rescue_clause = (pm_rescue_node_t *)rescue_value;
     n->ensure_clause = (pm_ensure_node_t *)ensure;
     if (rescue_value && otherwise_value) {
@@ -14796,16 +14795,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
     }
     if (scope->in_parameter_default) resolve_local_depth(node, scope);
     switch (node->type) {
-      case PM_BEGIN_NODE: {
-        pm_begin_node_t *n = (pm_begin_node_t *)node;
-        if (n->begin_keyword_loc.length) {
-            n->statements = finish_statement_body(n->statements);
-        }
-        else if (!n->statements->body.size) {
-            n->statements = NULL;
-        }
-        break;
-      }
       case PM_SYMBOL_NODE: {
         pm_symbol_node_t *symbol = (pm_symbol_node_t *)node;
         const uint8_t *bytes = pm_string_source(&symbol->unescaped);
@@ -16218,7 +16207,7 @@ new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *locatio
         }
         else {
             n = NEW_PM_NODE(begin, BEGIN, loc);
-            n->statements = (pm_statements_node_t *)body_value;
+            n->statements = p3_statements(q, body);
         }
         n->begin_keyword_loc = *keyword;
         set_begin_end(n, *closing);
