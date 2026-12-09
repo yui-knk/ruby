@@ -314,7 +314,7 @@ static pm_undef_node_t *new_undef(struct parser_params *p, pm_node_t *name, cons
 static pm_node_t *new_ensure(struct parser_params *p, pm_statements_node_t *body, const YYLTYPE *keyword);
 static pm_node_t *new_resbody(struct parser_params *p, pm_array_node_t *exceptions, pm_node_t *reference, pm_node_t *body, pm_node_t *subsequent, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *operator, const YYLTYPE *then_keyword);
 static pm_node_t *new_rescue_mod(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_body, const YYLTYPE *location, const YYLTYPE *keyword);
-static pm_node_t *new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *body_location, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing);
+static pm_node_t *new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_match(struct parser_params *p, pm_node_t *value, pm_node_t *pattern, bool required, const YYLTYPE *location, const YYLTYPE *operator);
 static pm_node_t *new_when(struct parser_params *p, pm_array_node_t *conditions, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
 static pm_node_t *new_in(struct parser_params *p, pm_node_t *pattern, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *keyword, const YYLTYPE *then_keyword);
@@ -346,7 +346,7 @@ static void parse3_error_at(struct parser_params *p, pm_location_t location, con
 #define NEW_ITER(kind, a, b, loc) new_iter(p, kind, a, b, loc)
 #define NEW_FOR(index, i, b, loc, f_loc, i_loc, d_loc, e_loc) new_for(p, index, i, b, loc, f_loc, i_loc, d_loc, e_loc)
 #define NEW_RETRY(loc) new_retry(p, loc)
-#define NEW_BEGIN(b, b_loc, loc, k_loc, e_loc) new_begin(p, b, b_loc, loc, k_loc, NULL, e_loc)
+#define NEW_BEGIN(b, loc, k_loc, e_loc) new_begin(p, b, loc, k_loc, NULL, e_loc)
 #define NEW_RESBODY(a, v, ex, n, loc, k_loc, o_loc, t_loc) new_resbody(p, a, v, ex, n, loc, k_loc, o_loc, t_loc)
 #define NEW_ENSURE(b, k_loc) new_ensure(p, b, k_loc)
 #define NEW_FCALL(m, loc) new_fcall(p, m, loc)
@@ -3799,7 +3799,7 @@ primary		: inline_primary
               k_end[k_end]
                 {
                     CMDARG_POP();
-                    $$ = NEW_BEGIN($body, &@body, &@$, &@kw, &@k_end);
+                    $$ = NEW_BEGIN($body, &@$, &@kw, &@k_end);
                 /*% ripper: begin!($:body) %*/
                 }
             | tLPAREN_ARG compstmt(stmts)[body] {SET_LEX_STATE(EXPR_ENDARG);} ')'
@@ -5153,7 +5153,7 @@ p_var_ref	: '^' tIDENTIFIER
 
 p_expr_ref	: '^' tLPAREN expr_value rparen
                     {
-                        $$ = new_begin(p, $3, NULL, &@$, &@1, &@2, &@4);
+                        $$ = new_begin(p, $3, &@$, &@1, &@2, &@4);
                     /*% ripper: begin!($:3) %*/
                     }
                 ;
@@ -12001,7 +12001,7 @@ new_bodystmt(struct parser_params *p, pm_statements_node_t *body, pm_node_t *res
              pm_node_t *ensure, YYLTYPE *location, const YYLTYPE *else_keyword)
 {
     struct parse3_data *q = &p->prism;
-    /* Pass the statement location back to the explicit begin rule. */
+    /* Preserve the statement span as the reduction location. */
     if (!rescue_value && !ensure) {
         *location = body->base.location;
         return statement_body(body);
@@ -14466,7 +14466,7 @@ value_expr_check_body(struct parser_params *p, pm_begin_node_t *node, pm_node_t 
         }
     }
     if (node->else_clause) {
-        return value_expr_check(p, (pm_node_t *)node->else_clause, void_node);
+        return value_expr_check(p, (pm_node_t *)node->else_clause, node->ensure_clause ? NULL : void_node);
     }
     return void_node;
 }
@@ -14482,8 +14482,9 @@ value_expr_check(struct parser_params *p, pm_node_t *node, pm_node_t *void_node)
       case PM_BEGIN_NODE: {
         pm_begin_node_t *n = (pm_begin_node_t *)node;
         if (n->ensure_clause) {
-            if (value_expr_check_body(p, n, NULL)) {
-                return void_node ? void_node : &n->ensure_clause->base;
+            pm_node_t *invalid = value_expr_check_body(p, n, NULL);
+            if (invalid) {
+                return n->rescue_clause && !n->else_clause && void_node ? void_node : invalid;
             }
             return value_expr_check(p, (pm_node_t *)n->ensure_clause->statements, void_node);
         }
@@ -14668,8 +14669,7 @@ statement_body(pm_statements_node_t *statements)
     return &statements->base;
 }
 
-/* During reductions the body of a begin or parentheses retains its statement span.
- * Publish the location of the child nodes and omit an empty body at finalization. */
+/* Publish the location of the child nodes and omit an empty body. */
 static pm_statements_node_t *
 finish_statement_body(pm_statements_node_t *statements)
 {
@@ -16148,7 +16148,7 @@ static pm_node_t *
 new_ensure(struct parser_params *p, pm_statements_node_t *body, const YYLTYPE *keyword)
 {
     struct parse3_data *q = &p->prism;
-    /* Keep the ensure body span for value_expr until the public tree is finalized. */
+    /* Keep the body span until the public tree is finalized. */
     pm_ensure_node_t *n = NEW_PM_NODE(ensure, ENSURE, body->base.location);
     n->statements = p3_statements(q, statement_body(body));
     n->ensure_keyword_loc = *keyword;
@@ -16196,7 +16196,7 @@ new_rescue_mod(struct parser_params *p, pm_node_t *body, pm_node_t *rescue_body,
 }
 
 static pm_node_t *
-new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *body_location, const YYLTYPE *location, const YYLTYPE *keyword,
+new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *keyword,
           const YYLTYPE *opening, const YYLTYPE *closing)
 {
     struct parse3_data *q = &p->prism;
@@ -16220,7 +16220,6 @@ new_begin(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *body_lo
             n = NEW_PM_NODE(begin, BEGIN, loc);
             n->statements = (pm_statements_node_t *)body_value;
         }
-        n->statements->base.location = *body_location;
         n->begin_keyword_loc = *keyword;
         set_begin_end(n, *closing);
         return (pm_node_t *)n;
