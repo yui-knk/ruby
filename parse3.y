@@ -615,6 +615,9 @@ struct vtable {
     int capa;
     struct vtable *prev;
     bool parameter_repeated;
+#ifndef RIPPER
+    struct vtable *locals; /* Ordered declarations owned by this argument table. */
+#endif
 };
 
 struct local_vars {
@@ -6303,6 +6306,9 @@ vtable_alloc_gen(struct parser_params *p, int line, struct vtable *prev)
     struct vtable *tbl = ALLOC(struct vtable);
     tbl->pos = 0;
     tbl->parameter_repeated = false;
+#ifndef RIPPER
+    tbl->locals = NULL;
+#endif
     tbl->capa = 8;
     tbl->tbl = ALLOC_N(ID, tbl->capa);
     tbl->prev = prev;
@@ -6316,6 +6322,9 @@ vtable_free_gen(struct parser_params *p, int line, const char *name,
                 struct vtable *tbl)
 {
     if (!DVARS_TERMINAL_P(tbl)) {
+#ifndef RIPPER
+        if (tbl->locals) vtable_free_gen(p, line, name, tbl->locals);
+#endif
         if (tbl->tbl) {
             ruby_xfree_sized(tbl->tbl, tbl->capa * sizeof(ID));
         }
@@ -10749,6 +10758,21 @@ is_private_local_id(struct parser_params *p, ID name)
     return RSTRING_PTR(s)[0] == '_';
 }
 
+#ifndef RIPPER
+static void
+register_local(struct parser_params *p, ID name)
+{
+    if (!is_local_id(name) || p->error_p) return;
+    struct vtable *args = p->lvtbl->args;
+    if (!args->locals) args->locals = vtable_alloc(0);
+    if (!vtable_included(args->locals, name)) {
+        vtable_add(args->locals, name);
+    }
+}
+#else
+#define register_local(p, name) ((void)0)
+#endif
+
 static int
 shadowing_lvar_0(struct parser_params *p, ID name)
 {
@@ -10761,6 +10785,7 @@ shadowing_lvar_0(struct parser_params *p, ID name)
         }
         else if (dvar_defined(p, name) || local_id(p, name)) {
             vtable_add(p->lvtbl->vars, name);
+            register_local(p, name);
             if (p->lvtbl->used) {
                 vtable_add(p->lvtbl->used, (ID)p->ruby_sourceline | LVAR_USED);
             }
@@ -12133,6 +12158,7 @@ arg_var(struct parser_params *p, ID id)
 {
     numparam_name(p, id);
     vtable_add(p->lvtbl->args, id);
+    register_local(p, id);
 }
 
 static void
@@ -12140,6 +12166,7 @@ local_var(struct parser_params *p, ID id)
 {
     numparam_name(p, id);
     vtable_add(p->lvtbl->vars, id);
+    register_local(p, id);
     if (p->lvtbl->used) {
         vtable_add(p->lvtbl->used, (ID)p->ruby_sourceline);
     }
@@ -13958,177 +13985,18 @@ struct p3_dedent {
 };
 
 #ifndef RIPPER
-static pm_constant_id_list_t *
-p3_scope_locals(pm_node_t *node)
-{
-    switch (node->type) {
-      case PM_PROGRAM_NODE:
-        return &((pm_program_node_t *)node)->locals;
-      case PM_DEF_NODE:
-        return &((pm_def_node_t *)node)->locals;
-      case PM_CLASS_NODE:
-        return &((pm_class_node_t *)node)->locals;
-      case PM_MODULE_NODE:
-        return &((pm_module_node_t *)node)->locals;
-      case PM_SINGLETON_CLASS_NODE:
-        return &((pm_singleton_class_node_t *)node)->locals;
-      case PM_BLOCK_NODE:
-        return &((pm_block_node_t *)node)->locals;
-      case PM_LAMBDA_NODE:
-        return &((pm_lambda_node_t *)node)->locals;
-      default:
-        return NULL;
-    }
-}
-
 static void
-p3_visit_optional(const pm_node_t *node, pm_visit_callback_t visitor, void *data)
+scope_local_tbl(struct parser_params *p, pm_constant_id_list_t *locals)
 {
-    if (node) {
-        pm_visit_node(node, visitor, data);
+    const struct vtable *names = p->lvtbl->args->locals;
+    if (!names || p->error_p) return;
+    struct parse3_data *q = &p->prism;
+    for (int i = 0; i < names->pos; i++) {
+        pm_constant_id_list_append(q->arena, locals, p3_name(q, names->tbl[i]));
     }
-}
-
-/* Receivers and superclass expressions run in the enclosing lexical scope. */
-static void
-p3_visit_outer(pm_node_t *node, pm_visit_callback_t visitor, void *data)
-{
-    switch (node->type) {
-      case PM_DEF_NODE:
-        p3_visit_optional(((pm_def_node_t *)node)->receiver, visitor, data);
-        break;
-      case PM_CLASS_NODE:
-        p3_visit_optional(((pm_class_node_t *)node)->constant_path, visitor, data);
-        p3_visit_optional(((pm_class_node_t *)node)->superclass, visitor, data);
-        break;
-      case PM_MODULE_NODE:
-        p3_visit_optional(((pm_module_node_t *)node)->constant_path, visitor, data);
-        break;
-      case PM_SINGLETON_CLASS_NODE:
-        p3_visit_optional(((pm_singleton_class_node_t *)node)->expression, visitor, data);
-        break;
-      default:
-        break;
-    }
-}
-
-static void
-p3_visit_inner(pm_node_t *node, pm_visit_callback_t visitor, void *data)
-{
-    switch (node->type) {
-      case PM_DEF_NODE:
-        p3_visit_optional((pm_node_t *)((pm_def_node_t *)node)->parameters, visitor, data);
-        p3_visit_optional(((pm_def_node_t *)node)->body, visitor, data);
-        break;
-      case PM_CLASS_NODE:
-        p3_visit_optional(((pm_class_node_t *)node)->body, visitor, data);
-        break;
-      case PM_MODULE_NODE:
-        p3_visit_optional(((pm_module_node_t *)node)->body, visitor, data);
-        break;
-      case PM_SINGLETON_CLASS_NODE:
-        p3_visit_optional(((pm_singleton_class_node_t *)node)->body, visitor, data);
-        break;
-      default:
-        pm_visit_child_nodes(node, visitor, data);
-        break;
-    }
-}
-
-static bool
-p3_has_local(pm_constant_id_list_t *locals, pm_constant_id_t name)
-{
-    for (uint32_t i = 0; i < locals->size; i++)
-        if (locals->ids[i] == name) {
-            return true;
-        }
-    return false;
-}
-
-static pm_constant_id_t
-p3_local_name(pm_node_t *node, uint32_t **depth)
-{
-    switch (node->type) {
-      case PM_LOCAL_VARIABLE_READ_NODE:
-        *depth = &((pm_local_variable_read_node_t *)node)->depth;
-        return ((pm_local_variable_read_node_t *)node)->name;
-      case PM_LOCAL_VARIABLE_TARGET_NODE:
-        *depth = &((pm_local_variable_target_node_t *)node)->depth;
-        return ((pm_local_variable_target_node_t *)node)->name;
-      case PM_LOCAL_VARIABLE_WRITE_NODE:
-        *depth = &((pm_local_variable_write_node_t *)node)->depth;
-        return ((pm_local_variable_write_node_t *)node)->name;
-      case PM_LOCAL_VARIABLE_AND_WRITE_NODE:
-        *depth = &((pm_local_variable_and_write_node_t *)node)->depth;
-        return ((pm_local_variable_and_write_node_t *)node)->name;
-      case PM_LOCAL_VARIABLE_OR_WRITE_NODE:
-        *depth = &((pm_local_variable_or_write_node_t *)node)->depth;
-        return ((pm_local_variable_or_write_node_t *)node)->name;
-      case PM_LOCAL_VARIABLE_OPERATOR_WRITE_NODE:
-        *depth = &((pm_local_variable_operator_write_node_t *)node)->depth;
-        return ((pm_local_variable_operator_write_node_t *)node)->name;
-      default:
-        return 0;
-    }
-}
-
-static pm_constant_id_t
-p3_parameter_name(const pm_node_t *node)
-{
-    switch (node->type) {
-#define P3_PARAM_NAME(t, UP) \
-      case PM_##UP##_NODE: \
-        return ((const pm_##t##_node_t *)node)->name;
-      P3_PARAM_NAME(required_parameter, REQUIRED_PARAMETER)
-      P3_PARAM_NAME(optional_parameter, OPTIONAL_PARAMETER)
-      P3_PARAM_NAME(required_keyword_parameter, REQUIRED_KEYWORD_PARAMETER)
-      P3_PARAM_NAME(optional_keyword_parameter, OPTIONAL_KEYWORD_PARAMETER)
-      P3_PARAM_NAME(rest_parameter, REST_PARAMETER)
-      P3_PARAM_NAME(keyword_rest_parameter, KEYWORD_REST_PARAMETER)
-      P3_PARAM_NAME(block_parameter, BLOCK_PARAMETER)
-      P3_PARAM_NAME(block_local_variable, BLOCK_LOCAL_VARIABLE)
-#undef P3_PARAM_NAME
-      default:
-        return 0;
-    }
-}
-
-struct p3_local_table {
-    pm_arena_t *arena;
-    pm_constant_id_list_t *locals;
-};
-
-static pm_visit_result_t
-p3_collect(const pm_node_t *raw, void *data)
-{
-    pm_node_t *node = (pm_node_t *)raw;
-    struct p3_local_table *table = data;
-    if (p3_scope_locals(node)) {
-        p3_visit_outer(node, p3_collect, data);
-        return PM_VISIT_SKIP;
-    }
-    pm_constant_id_t name = p3_parameter_name(node);
-    if (!name) {
-        if (node->type == PM_LOCAL_VARIABLE_READ_NODE) return PM_VISIT_DESCEND;
-        uint32_t *depth;
-        name = p3_local_name(node, &depth);
-        if (!name || *depth != 0) return PM_VISIT_DESCEND;
-    }
-    if (!p3_has_local(table->locals, name)) {
-        pm_constant_id_list_append(table->arena, table->locals, name);
-    }
-    return PM_VISIT_DESCEND;
-}
-
-static void
-scope_local_tbl(struct parser_params *p, pm_node_t *node)
-{
-    if (p->error_p) return;
-    struct p3_local_table table = {p->prism.arena, p3_scope_locals(node)};
-    p3_visit_inner(node, p3_collect, &table);
 }
 #else
-#define scope_local_tbl(p, node) ((void)0)
+#define scope_local_tbl(p, locals) ((void)0)
 #endif
 
 static void
@@ -14859,7 +14727,7 @@ p3_new_program(struct parser_params *p, pm_statements_node_t *statements)
     struct parse3_data *q = &p->prism;
     pm_program_node_t *n = NEW_PM_NODE(program, PROGRAM, statements ? statements->base.location : NULL_LOC);
     n->statements = statements;
-    scope_local_tbl(p, &n->base);
+    scope_local_tbl(p, &n->locals);
     return (pm_node_t *)n;
 }
 
@@ -15849,7 +15717,7 @@ new_iter(struct parser_params *p, enum p3_brace_block_kind kind, pm_node_t *para
     if (n->body && n->body->type == PM_STATEMENTS_NODE && !((pm_statements_node_t *)n->body)->body.size) {
         n->body = NULL;
     }
-    scope_local_tbl(p, &n->base);
+    scope_local_tbl(p, &n->locals);
     return n;
 }
 
@@ -15861,7 +15729,7 @@ new_lambda(struct parser_params *p, pm_node_t *parameters_value, pm_lambda_node_
     n->parameters = parameters_value;
     n->base.location = *location;
     n->operator_loc = *operator;
-    scope_local_tbl(p, &n->base);
+    scope_local_tbl(p, &n->locals);
     return (pm_node_t *)n;
 }
 
@@ -15908,7 +15776,7 @@ new_defn(struct parser_params *p, struct def_head *head, pm_parameters_node_t *p
     if (endless) {
         node->equal_loc = *ending;
     }
-    scope_local_tbl(p, &node->base);
+    scope_local_tbl(p, &node->locals);
     return &node->base;
 }
 
@@ -15932,7 +15800,7 @@ new_class(struct parser_params *p, pm_node_t *name, pm_node_t *superclass, pm_no
     n->inheritance_operator_loc = *operator;
     n->end_keyword_loc = *end_keyword;
     set_body_end(n->body, loc, n->end_keyword_loc);
-    scope_local_tbl(p, &n->base);
+    scope_local_tbl(p, &n->locals);
     return (pm_node_t *)n;
 }
 
@@ -15954,7 +15822,7 @@ new_module(struct parser_params *p, pm_node_t *name, pm_node_t *body, const YYLT
     n->module_keyword_loc = *keyword;
     n->end_keyword_loc = *end_keyword;
     set_body_end(n->body, loc, n->end_keyword_loc);
-    scope_local_tbl(p, &n->base);
+    scope_local_tbl(p, &n->locals);
     return (pm_node_t *)n;
 }
 
@@ -15974,7 +15842,7 @@ new_sclass(struct parser_params *p, pm_node_t *receiver, pm_node_t *body, const 
     n->operator_loc = *operator;
     n->end_keyword_loc = *end_keyword;
     set_body_end(n->body, loc, n->end_keyword_loc);
-    scope_local_tbl(p, &n->base);
+    scope_local_tbl(p, &n->locals);
     return (pm_node_t *)n;
 }
 
