@@ -5079,10 +5079,6 @@ p_kw_label	: tLABEL
                             yyerror1(&loc, "symbol literal with interpolation is not allowed");
                             $$ = new_label(p, rb_intern_str(STR_NEW0()), &loc);
                         }
-                        else if (rb_enc_str_coderange(pattern_key_string(p, $$)) == ENC_CODERANGE_BROKEN) {
-                            yyerror1(&loc, "invalid symbol");
-                            $$ = new_label(p, rb_intern_str(STR_NEW0()), &loc);
-                        }
                     /*% ripper: $:2 %*/
                     }
                 ;
@@ -11540,6 +11536,19 @@ pattern_key_string(struct parser_params *p, pm_node_t *node)
 }
 
 static void
+p3_check_symbol_encoding(struct parser_params *p, pm_symbol_node_t *symbol)
+{
+    if (rb_enc_str_coderange(pattern_key_string(p, &symbol->base)) == ENC_CODERANGE_BROKEN) {
+#ifdef RIPPER
+        exit_error(p, &symbol->base.location, "invalid symbol");
+#else
+        exit_error(p, &symbol->content_loc, "invalid symbol");
+#endif
+        pm_string_init(&symbol->unescaped, (const uint8_t *)"", 0);
+    }
+}
+
+static void
 error_duplicate_pattern_key(struct parser_params *p, ID key, const YYLTYPE *loc)
 {
     if (!p->pktbl) {
@@ -14795,17 +14804,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
     }
     if (scope->in_parameter_default) resolve_local_depth(node, scope);
     switch (node->type) {
-      case PM_SYMBOL_NODE: {
-        pm_symbol_node_t *symbol = (pm_symbol_node_t *)node;
-        const uint8_t *bytes = pm_string_source(&symbol->unescaped);
-        size_t length = pm_string_length(&symbol->unescaped);
-        rb_encoding *encoding = node->flags & PM_SYMBOL_FLAGS_FORCED_UTF8_ENCODING ? rb_utf8_encoding() :
-            node->flags & PM_SYMBOL_FLAGS_FORCED_BINARY_ENCODING ? rb_ascii8bit_encoding() : p->enc;
-        if (rb_enc_str_coderange(rb_enc_str_new((const char *)bytes, length, encoding)) == ENC_CODERANGE_BROKEN) {
-            parse3_error_at(p, node->location, "invalid symbol in encoding");
-        }
-        break;
-      }
       case PM_PARENTHESES_NODE: {
         pm_parentheses_node_t *n = (pm_parentheses_node_t *)node;
         if (n->body && n->body->type == PM_STATEMENTS_NODE) {
@@ -15597,7 +15595,11 @@ new_string_literal(struct parser_params *p, enum p3_string_literal_kind kind, pm
 static pm_node_t *
 dsym_node(struct parser_params *p, pm_node_t *node, const YYLTYPE *loc, const YYLTYPE *opening_loc, const YYLTYPE *content_loc, const YYLTYPE *closing_loc)
 {
-    return new_string_literal_with_locations(p, P3_DYNA_SYMBOL, node, 0, loc, opening_loc, content_loc, closing_loc);
+    node = new_string_literal_with_locations(p, P3_DYNA_SYMBOL, node, 0, loc, opening_loc, content_loc, closing_loc);
+    if (node->type == PM_SYMBOL_NODE) {
+        p3_check_symbol_encoding(p, (pm_symbol_node_t *)node);
+    }
+    return node;
 }
 
 static pm_node_t *
@@ -15674,6 +15676,7 @@ p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, pm_arr
             word->type = PM_SYMBOL_NODE;
             word->flags |= PM_NODE_FLAG_STATIC_LITERAL;
             p3_symbol_encoding_flags(p, (pm_symbol_node_t *)word, ascii);
+            p3_check_symbol_encoding(p, (pm_symbol_node_t *)word);
         }
         else if (word->type == PM_INTERPOLATED_STRING_NODE) {
             word->type = PM_INTERPOLATED_SYMBOL_NODE;
