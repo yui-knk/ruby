@@ -13943,13 +13943,7 @@ struct p3_dedent {
     bool line_start;
 };
 
-struct p3_scope {
-    struct parser_params *parser;
-    struct p3_scope *outer;
-    pm_constant_id_list_t *locals;
-    bool in_parameter_default;
-};
-
+#ifndef RIPPER
 static pm_constant_id_list_t *
 p3_scope_locals(pm_node_t *node)
 {
@@ -14064,7 +14058,6 @@ p3_local_name(pm_node_t *node, uint32_t **depth)
     }
 }
 
-#ifndef RIPPER
 static pm_constant_id_t
 p3_parameter_name(const pm_node_t *node)
 {
@@ -14132,22 +14125,6 @@ scope_local_tbl(struct parser_params *p, pm_node_t *node)
 #else
 #define scope_local_tbl(p, node) ((void)0)
 #endif
-
-static void
-resolve_local_depth(pm_node_t *node, const struct p3_scope *scope)
-{
-    uint32_t *depth;
-    pm_constant_id_t name = p3_local_name(node, &depth);
-    if (name) {
-        /* An eval local outside this AST keeps the depth found during parsing. */
-        uint32_t level = 0;
-        for (const struct p3_scope *s = scope; s; s = s->outer, level++)
-            if (p3_has_local(s->locals, name)) {
-                *depth = level;
-                break;
-            }
-    }
-}
 
 static void
 range_op(struct parser_params *p, pm_node_t *node)
@@ -14730,35 +14707,6 @@ finish_interpolated_literal(struct parser_params *p, pm_node_t *node)
             heredoc_dedent_discard_empty_parts(q, &n->parts);
         }
     }
-}
-
-static pm_visit_result_t
-p3_finalize(const pm_node_t *raw, void *opaque)
-{
-    pm_node_t *node = (pm_node_t *)raw;
-    struct p3_scope *scope = opaque;
-    struct parser_params *p = scope->parser;
-    pm_constant_id_list_t *locals = p3_scope_locals(node);
-    if (locals) {
-        bool block = node->type == PM_BLOCK_NODE || node->type == PM_LAMBDA_NODE;
-        struct p3_scope child = {p, block ? scope : NULL, locals, block && scope->in_parameter_default};
-        p3_visit_outer(node, p3_finalize, scope);
-        p3_visit_inner(node, p3_finalize, &child);
-        return PM_VISIT_SKIP;
-    }
-    if (node->type == PM_OPTIONAL_PARAMETER_NODE || node->type == PM_OPTIONAL_KEYWORD_PARAMETER_NODE) {
-        /* Later parameters and block locals may shadow names in this default. */
-        struct p3_scope defaults = *scope;
-        defaults.in_parameter_default = true;
-        pm_visit_child_nodes(node, p3_finalize, &defaults);
-        return PM_VISIT_SKIP;
-    }
-    if (scope->in_parameter_default) resolve_local_depth(node, scope);
-    switch (node->type) {
-      default:
-        break;
-    }
-    return PM_VISIT_DESCEND;
 }
 
 static bool
@@ -16493,8 +16441,6 @@ parse3_parse_body(VALUE owner)
                                       p->frozen_string_literal ? PM_OPTIONS_FROZEN_STRING_LITERAL_ENABLED :
                                       PM_OPTIONS_FROZEN_STRING_LITERAL_DISABLED;
     pm_node_t *root = q->result;
-    struct p3_scope top = {p, NULL, &((pm_program_node_t *)root)->locals};
-    pm_visit_child_nodes(root, p3_finalize, &top);
     if (q->parser->command_line & (PM_OPTIONS_COMMAND_LINE_N | PM_OPTIONS_COMMAND_LINE_P)) {
         pm_program_node_t *program = (pm_program_node_t *)root;
         program->statements = pm_parser_wrap_statements(q->parser, program->statements);
