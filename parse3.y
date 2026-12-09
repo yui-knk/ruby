@@ -14847,13 +14847,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         }
         break;
       }
-      case PM_INTERPOLATED_SYMBOL_NODE:
-      case PM_INTERPOLATED_X_STRING_NODE:
-      case PM_INTERPOLATED_REGULAR_EXPRESSION_NODE:
-      case PM_INTERPOLATED_MATCH_LAST_LINE_NODE:
-        pm_visit_child_nodes(node, p3_finalize, opaque);
-        finish_interpolated_literal(p, node);
-        return PM_VISIT_SKIP;
       default:
         break;
     }
@@ -15595,6 +15588,11 @@ new_string_literal_with_locations(struct parser_params *p, enum p3_string_litera
 #endif
         }
     }
+    if (result->type == PM_INTERPOLATED_REGULAR_EXPRESSION_NODE ||
+        result->type == PM_INTERPOLATED_X_STRING_NODE ||
+        result->type == PM_INTERPOLATED_SYMBOL_NODE) {
+        finish_interpolated_literal(p, result);
+    }
     return (pm_node_t *)result;
 }
 
@@ -15690,6 +15688,7 @@ p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, pm_arr
         }
         else if (word->type == PM_INTERPOLATED_STRING_NODE) {
             word->type = PM_INTERPOLATED_SYMBOL_NODE;
+            finish_interpolated_literal(p, word);
         }
     }
     else if (word->type == PM_INTERPOLATED_STRING_NODE) {
