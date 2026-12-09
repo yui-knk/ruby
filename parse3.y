@@ -614,6 +614,7 @@ struct vtable {
     int pos;
     int capa;
     struct vtable *prev;
+    bool parameter_repeated;
 };
 
 struct local_vars {
@@ -6301,6 +6302,7 @@ vtable_alloc_gen(struct parser_params *p, int line, struct vtable *prev)
 {
     struct vtable *tbl = ALLOC(struct vtable);
     tbl->pos = 0;
+    tbl->parameter_repeated = false;
     tbl->capa = 8;
     tbl->tbl = ALLOC_N(ID, tbl->capa);
     tbl->prev = prev;
@@ -10425,6 +10427,14 @@ new_defined(struct parser_params *p, pm_node_t *value, const YYLTYPE *location, 
     return (pm_node_t *)n;
 }
 
+static void
+set_repeated_parameter(struct parser_params *p, pm_node_t *node, ID name)
+{
+    if (name && is_local_id(name) && !p->error_p && p->lvtbl->args->parameter_repeated) {
+        node->flags |= PM_PARAMETER_FLAGS_REPEATED_PARAMETER;
+    }
+}
+
 static pm_node_t *
 new_kw_arg(struct parser_params *p, ID name, pm_node_t *value,
            const YYLTYPE *location, const YYLTYPE *name_location)
@@ -10434,12 +10444,14 @@ new_kw_arg(struct parser_params *p, ID name, pm_node_t *value,
     if (value) {
         pm_optional_keyword_parameter_node_t *node = NEW_PM_NODE(optional_keyword_parameter, OPTIONAL_KEYWORD_PARAMETER, *location);
         node->name = id;
+        set_repeated_parameter(p, &node->base, name);
         node->name_loc = *name_location;
         node->value = value;
         return &node->base;
     }
     pm_required_keyword_parameter_node_t *node = NEW_PM_NODE(required_keyword_parameter, REQUIRED_KEYWORD_PARAMETER, *name_location);
     node->name = id;
+    set_repeated_parameter(p, &node->base, name);
     node->name_loc = *name_location;
     return &node->base;
 }
@@ -10740,8 +10752,10 @@ is_private_local_id(struct parser_params *p, ID name)
 static int
 shadowing_lvar_0(struct parser_params *p, ID name)
 {
+    bool repeated = dvar_curr(p, name);
+    p->lvtbl->args->parameter_repeated = repeated;
     if (dyna_in_block(p)) {
-        if (dvar_curr(p, name)) {
+        if (repeated) {
             if (is_private_local_id(p, name)) return 1;
             yyerror0("duplicated argument name");
         }
@@ -14082,7 +14096,6 @@ p3_parameter_name(const pm_node_t *node)
 struct p3_local_table {
     pm_arena_t *arena;
     pm_constant_id_list_t *locals;
-    pm_constant_id_list_t parameter_names;
 };
 
 static pm_visit_result_t
@@ -14095,15 +14108,7 @@ p3_collect(const pm_node_t *raw, void *data)
         return PM_VISIT_SKIP;
     }
     pm_constant_id_t name = p3_parameter_name(node);
-    if (name) {
-        if (p3_has_local(&table->parameter_names, name)) {
-            node->flags |= PM_PARAMETER_FLAGS_REPEATED_PARAMETER;
-        }
-        else {
-            pm_constant_id_list_append(table->arena, &table->parameter_names, name);
-        }
-    }
-    else {
+    if (!name) {
         if (node->type == PM_LOCAL_VARIABLE_READ_NODE) return PM_VISIT_DESCEND;
         uint32_t *depth;
         name = p3_local_name(node, &depth);
@@ -14119,7 +14124,7 @@ static void
 scope_local_tbl(struct parser_params *p, pm_node_t *node)
 {
     if (p->error_p) return;
-    struct p3_local_table table = {p->prism.arena, p3_scope_locals(node), {0}};
+    struct p3_local_table table = {p->prism.arena, p3_scope_locals(node)};
     p3_visit_inner(node, p3_collect, &table);
 }
 #else
@@ -14761,6 +14766,7 @@ new_required_arg(struct parser_params *p, ID id, const YYLTYPE *location)
     struct parse3_data *q = &p->prism;
     pm_required_parameter_node_t *node = NEW_PM_NODE(required_parameter, REQUIRED_PARAMETER, *location);
     node->name = p3_name(q, id);
+    set_repeated_parameter(p, &node->base, id);
     return &node->base;
 }
 
@@ -14771,6 +14777,7 @@ new_block_local(struct parser_params *p, ID id, const YYLTYPE *location)
     struct parse3_data *q = &p->prism;
     pm_block_local_variable_node_t *node = NEW_PM_NODE(block_local_variable, BLOCK_LOCAL_VARIABLE, *location);
     node->name = p3_name(q, id);
+    set_repeated_parameter(p, &node->base, id);
     return &node->base;
 }
 
@@ -15720,6 +15727,7 @@ new_opt_arg(struct parser_params *p, ID name, pm_node_t *value,
     struct parse3_data *q = &p->prism;
     pm_optional_parameter_node_t *node = NEW_PM_NODE(optional_parameter, OPTIONAL_PARAMETER, *location);
     node->name = p3_name(q, name);
+    set_repeated_parameter(p, &node->base, name);
     node->name_loc = *name_location;
     node->operator_loc = *operator;
     node->value = value;
@@ -15734,6 +15742,7 @@ new_rest_arg(struct parser_params *p, ID name_value,
     pm_location_t loc = *location;
     pm_rest_parameter_node_t *n = NEW_PM_NODE(rest_parameter, REST_PARAMETER, loc);
     n->name = p3_name(q, name_value);
+    set_repeated_parameter(p, &n->base, name_value);
     n->name_loc = optional_location(name_location);
     n->operator_loc = *operator;
     return (pm_node_t *)n;
@@ -15747,6 +15756,7 @@ new_kwrest_arg(struct parser_params *p, ID name_value,
     pm_location_t loc = *location;
     pm_keyword_rest_parameter_node_t *n = NEW_PM_NODE(keyword_rest_parameter, KEYWORD_REST_PARAMETER, loc);
     n->name = p3_name(q, name_value);
+    set_repeated_parameter(p, &n->base, name_value);
     n->name_loc = optional_location(name_location);
     n->operator_loc = *operator;
     return (pm_node_t *)n;
@@ -15767,6 +15777,7 @@ new_block_arg(struct parser_params *p, ID name_value, const YYLTYPE *location, c
     {
         pm_block_parameter_node_t *n = NEW_PM_NODE(block_parameter, BLOCK_PARAMETER, loc);
         n->name = p3_name(q, name_value);
+        set_repeated_parameter(p, &n->base, name_value);
         n->name_loc = optional_location(name_location);
         n->operator_loc = *operator;
         return (pm_node_t *)n;
