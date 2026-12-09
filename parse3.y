@@ -209,9 +209,8 @@ static pm_node_t *new_block_local(struct parser_params *p, ID id, const YYLTYPE 
 static pm_node_t *new_label(struct parser_params *p, ID id, const YYLTYPE *location);
 static pm_node_t *new_pinned_variable(struct parser_params *p, ID id, const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
 static pm_node_t *new_vcall(struct parser_params *p, ID id, const YYLTYPE *location);
-static pm_statements_node_t *p3_new_statements(struct parser_params *p, pm_node_t *statement, const YYLTYPE *location);
-static pm_node_t *statement_body(pm_statements_node_t *statements);
-static pm_node_t *p3_new_program(struct parser_params *p, pm_node_t *statements_value, const YYLTYPE *location);
+static pm_statements_node_t *p3_new_statements(struct parser_params *p, pm_node_t *statement);
+static pm_node_t *p3_new_program(struct parser_params *p, pm_statements_node_t *statements);
 static pm_node_t *new_block_pass(struct parser_params *p, pm_node_t *expression, const YYLTYPE *operator, const YYLTYPE *location);
 static pm_arguments_node_t *arg_append(struct parser_params *p, pm_arguments_node_t *arguments, pm_node_t *item);
 static pm_arguments_node_t *array2arguments(struct parser_params *p, pm_array_node_t *array);
@@ -252,7 +251,7 @@ enum p3_dot2_kind { P3_DOT2, P3_DOT3 };
 
 static pm_node_t *new_range(struct parser_params *p, enum p3_dot2_kind kind, pm_node_t *left, pm_node_t *right, const YYLTYPE *location, const YYLTYPE *operator);
 static void set_args_parentheses(struct parser_params *p, pm_parameters_node_t *parameters, const YYLTYPE *opening, const YYLTYPE *closing);
-static pm_node_t *new_paren(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing, bool argument_parentheses, bool trailing_semicolon);
+static pm_node_t *new_paren(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing, bool trailing_semicolon);
 static void finish_interpolated_literal(struct parser_params *p, pm_node_t *node);
 static pm_node_t *new_string_content(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *string_append(struct parser_params *p, pm_node_t *string, pm_node_t *part_value, const YYLTYPE *location);
@@ -1187,7 +1186,7 @@ static pm_node_t *new_op_assign(struct parser_params *p, pm_node_t *lhs, ID oper
 static void aryset_check(struct parser_params *p, pm_arguments_node_t *args, const YYLTYPE *loc);
 static pm_node_t *new_ary_op_assign(struct parser_params *p, pm_node_t *ary, pm_arguments_node_t *arguments, ID op, pm_node_t *rhs, const YYLTYPE *loc, const YYLTYPE *opening_loc, const YYLTYPE *closing_loc, const YYLTYPE *binary_operator_loc);
 static pm_node_t *new_attr_op_assign(struct parser_params *p, pm_node_t *lhs, ID atype, ID attr, ID op, pm_node_t *rhs, const YYLTYPE *loc, const YYLTYPE *call_operator_loc, const YYLTYPE *message_loc, const YYLTYPE *binary_operator_loc);
-static pm_node_t *new_bodystmt(struct parser_params *p, pm_statements_node_t *body, pm_node_t *rescue_value, pm_statements_node_t *otherwise_value, pm_node_t *ensure, YYLTYPE *location, const YYLTYPE *else_keyword);
+static pm_node_t *new_bodystmt(struct parser_params *p, pm_statements_node_t *body, pm_node_t *rescue_value, pm_statements_node_t *otherwise_value, pm_node_t *ensure, const YYLTYPE *location, const YYLTYPE *else_keyword);
 
 static pm_node_t *const_decl(struct parser_params *p, pm_node_t *node, const YYLTYPE *location);
 
@@ -2624,7 +2623,7 @@ program		:  {
                             /* last expression should not be void */
                             void_expr(p, &$2->base);
                         }
-                        p->prism.result = p3_new_program(p, statement_body($2), &@$);
+                        p->prism.result = p3_new_program(p, $2);
                     /*% ripper[final]: program!($:2) %*/
                         local_pop(p);
                     }
@@ -2632,12 +2631,12 @@ program		:  {
 
 top_stmts	: none
                     {
-                        $$ = p3_new_statements(p, 0, &@$);
+                        $$ = p3_new_statements(p, 0);
                     /*% ripper: stmts_add!(stmts_new!, void_stmt!) %*/
                     }
                 | top_stmt
                     {
-                        $$ = p3_new_statements(p, newline_node($1), &@$);
+                        $$ = p3_new_statements(p, newline_node($1));
                     /*% ripper: stmts_add!(stmts_new!, $:1) %*/
                     }
                 | top_stmts terms top_stmt
@@ -2666,7 +2665,7 @@ block_open	: '{' {$$ = init_block_exit(p);};
 begin_block	: block_open compstmt(top_stmts) '}'
                     {
                         restore_block_exit(p, $block_open);
-                        $$ = new_preexe(p, statement_body($compstmt), &@$, &@block_open, &@3);
+                        $$ = new_preexe(p, &$compstmt->base, &@$, &@block_open, &@3);
                     /*% ripper: BEGIN!($:compstmt) %*/
                     }
                 ;
@@ -2703,12 +2702,12 @@ bodystmt	: compstmt(stmts)[body]
 
 stmts		: none
                     {
-                        $$ = p3_new_statements(p, 0, &@$);
+                        $$ = p3_new_statements(p, 0);
                     /*% ripper: stmts_add!(stmts_new!, void_stmt!) %*/
                     }
                 | stmt_or_begin
                     {
-                        $$ = p3_new_statements(p, newline_node($1), &@$);
+                        $$ = p3_new_statements(p, newline_node($1));
                     /*% ripper: stmts_add!(stmts_new!, $:1) %*/
                     }
                 | stmts terms stmt_or_begin
@@ -2806,7 +2805,7 @@ stmt		: keyword_alias[kw] fitem[new] {SET_LEX_STATE(EXPR_FNAME|EXPR_FITEM);} fit
                         clear_block_exit(p, true);
                         restore_block_exit(p, $block_open);
                         p->ctxt.in_rescue = $k_end.in_rescue;
-                        $$ = NEW_POSTEXE(statement_body($body), &@$, &@k_end, &@lbrace, &@rbrace);
+                        $$ = NEW_POSTEXE(&$body->base, &@$, &@k_end, &@lbrace, &@rbrace);
                     /*% ripper: END!($:body) %*/
                     }
                 | command_asgn
@@ -3807,12 +3806,12 @@ primary		: inline_primary
                 }
             | tLPAREN_ARG compstmt(stmts)[body] {SET_LEX_STATE(EXPR_ENDARG);} ')'
                 {
-                    $$ = new_paren(p, &$body->base, &@$, &@1, &@4, true, p->ctxt.has_trailing_semicolon);
+                    $$ = new_paren(p, &$body->base, &@$, &@1, &@4, p->ctxt.has_trailing_semicolon);
                 /*% ripper: paren!($:body) %*/
                 }
             | tLPAREN compstmt(stmts)[body] ')'
                 {
-                    $$ = new_paren(p, &$body->base, &@$, &@1, &@3, false, p->ctxt.has_trailing_semicolon);
+                    $$ = new_paren(p, &$body->base, &@$, &@1, &@3, p->ctxt.has_trailing_semicolon);
                 /*% ripper: paren!($:body) %*/
                 }
             | primary_value[recv] tCOLON2[op] tCONSTANT[name]
@@ -3890,7 +3889,7 @@ primary		: inline_primary
               k_end[k_end]
                 {
                     p3_conditional_end($tail, @k_end);
-                    $$ = new_if(p, P3_IF, $cond, statement_body($body), $tail, &@$, &@kw, THEN_LOC($then, &@then), &@k_end);
+                    $$ = new_if(p, P3_IF, $cond, &$body->base, $tail, &@$, &@kw, THEN_LOC($then, &@then), &@k_end);
                 /*% ripper: if!($:cond, $:body, $:tail) %*/
                 }
             | k_unless[kw] expr_value[cond] then[then]
@@ -3899,7 +3898,7 @@ primary		: inline_primary
               k_end[k_end]
                 {
                     p3_conditional_end($tail, @k_end);
-                    $$ = new_unless(p, P3_UNLESS, $cond, statement_body($body), $tail, &@$, &@kw, THEN_LOC($then, &@then), &@k_end);
+                    $$ = new_unless(p, P3_UNLESS, $cond, &$body->base, $tail, &@$, &@kw, THEN_LOC($then, &@then), &@k_end);
                 /*% ripper: unless!($:cond, $:body, $:tail) %*/
                 }
             | k_while[kw] expr_value_do[cond]
@@ -3907,7 +3906,7 @@ primary		: inline_primary
               k_end[k_end]
                 {
                     restore_block_exit(p, $kw);
-                    $$ = NEW_WHILE(P3_WHILE, cond(p, $cond), statement_body($body), &@$, &@kw, &@cond, &@k_end);
+                    $$ = NEW_WHILE(P3_WHILE, cond(p, $cond), &$body->base, &@$, &@kw, &@cond, &@k_end);
                 /*% ripper: while!($:cond, $:body) %*/
                 }
             | k_until[kw] expr_value_do[cond]
@@ -3915,7 +3914,7 @@ primary		: inline_primary
               k_end[k_end]
                 {
                     restore_block_exit(p, $kw);
-                    $$ = NEW_UNTIL(P3_UNTIL, cond(p, $cond), statement_body($body), &@$, &@kw, &@cond, &@k_end);
+                    $$ = NEW_UNTIL(P3_UNTIL, cond(p, $cond), &$body->base, &@$, &@kw, &@cond, &@k_end);
                 /*% ripper: until!($:cond, $:body) %*/
                 }
             | k_case[k_case] expr_value[expr] terms?
@@ -3954,7 +3953,7 @@ primary		: inline_primary
                 {
                     restore_block_exit(p, $k_for);
                     YYLTYPE do_keyword_loc = $do == keyword_do_cond ? @do : NULL_LOC;
-                    $$ = NEW_FOR($for_var, $expr_value, statement_body($compstmt), &@$, &@k_for, &@keyword_in, &do_keyword_loc, &@k_end);
+                    $$ = NEW_FOR($for_var, $expr_value, &$compstmt->base, &@$, &@k_for, &@keyword_in, &do_keyword_loc, &@k_end);
                 /*% ripper: for!($:for_var, $:expr_value, $:compstmt) %*/
                 }
             | k_class cpath superclass
@@ -4274,7 +4273,7 @@ if_tail		: opt_else
                   compstmt(stmts)
                   if_tail
                     {
-                        $$ = new_if(p, P3_ELSIF, $2, statement_body($4), $5, &@$, &@1, THEN_LOC($3, &@3), NULL);
+                        $$ = new_if(p, P3_ELSIF, $2, &$4->base, $5, &@$, &@1, THEN_LOC($3, &@3), NULL);
                     /*% ripper: elsif!($:2, $:4, $:5) %*/
                     }
                 ;
@@ -4282,7 +4281,7 @@ if_tail		: opt_else
 opt_else	: none
                 | k_else compstmt(stmts)
                     {
-                        $$ = new_else(p, statement_body($2), &@$, &@1);
+                        $$ = new_else(p, &$2->base, &@$, &@1);
                     /*% ripper: else!($:2) %*/
                     }
                 ;
@@ -4508,7 +4507,7 @@ f_larglist	: '(' f_largs[args] opt_bv_decl ')'
 lambda_body	: tLAMBEG compstmt(stmts) '}'
                     {
                         token_info_pop(p, "}", &@3);
-                        $$ = new_lambda_body(p, statement_body($2), &@1, &@3);
+                        $$ = new_lambda_body(p, &$2->base, &@1, &@3);
                     /*% ripper: $:2 %*/
                     }
                 | keyword_do_LAMBDA
@@ -4635,7 +4634,7 @@ brace_body	: {$$ = dyna_push(p);}[dyna]<vars>
                         p->max_numparam = $max_numparam;
                         p->it_id = $it_id;
                         $args = args_with_numbered(p, $args, max_numparam, it_id, &@$);
-                        $$ = NEW_ITER(P3_BRACE_BLOCK, $args, statement_body($compstmt), &@$);
+                        $$ = NEW_ITER(P3_BRACE_BLOCK, $args, &$compstmt->base, &@$);
                     /*% ripper: brace_block!($:args, $:compstmt) %*/
                         restore_block_exit(p, $allow_exits);
                         numparam_pop(p, $numparam);
@@ -4694,7 +4693,7 @@ case_body	: k_when case_args then
                   compstmt(stmts)
                   cases
                     {
-                        pm_node_t *node = new_when(p, $2, statement_body($4), &@$, &@1, THEN_LOC($3, &@3));
+                        pm_node_t *node = new_when(p, $2, &$4->base, &@$, &@1, THEN_LOC($3, &@3));
                         $$ = node_array_append(p, $5, node);
                     /*% ripper: when!($:2, $:4, $:5) %*/
                     }
@@ -4733,7 +4732,7 @@ p_case_body	: keyword_in
                   compstmt(stmts)
                   p_cases[cases]
                     {
-                        pm_node_t *node = new_in(p, $expr, statement_body($compstmt), &@$, &@keyword_in, THEN_LOC($then, &@then));
+                        pm_node_t *node = new_in(p, $expr, &$compstmt->base, &@$, &@keyword_in, THEN_LOC($then, &@then));
                         $$ = node_array_append(p, $cases, node);
                     /*% ripper: in!($:expr, $:compstmt, $:cases) %*/
                     }
@@ -4917,7 +4916,7 @@ p_expr_basic	: p_value
                 | tLPAREN p_pktbl p_expr rparen
                     {
                         pop_pktbl(p, $p_pktbl);
-                        $$ = new_paren(p, $p_expr, &@$, &@1, &@4, false, false);
+                        $$ = new_paren(p, $p_expr, &@$, &@1, &@4, false);
                     /*% ripper: $:p_expr %*/
                     }
                 ;
@@ -5183,7 +5182,7 @@ opt_rescue	: k_rescue exc_list exc_var then
                             operator_loc = @3;
                             operator_loc.length = 2;
                         }
-                        $$ = NEW_RESBODY($2, $3, statement_body($5), $6, &@$, &@1, &operator_loc, THEN_LOC($4, &@4));
+                        $$ = NEW_RESBODY($2, $3, &$5->base, $6, &@$, &@1, &operator_loc, THEN_LOC($4, &@4));
                     /*% ripper: rescue!($:2, $:3, $:5, $:6) %*/
                     }
                 | none
@@ -5426,7 +5425,7 @@ string_content	: tSTRING_CONTENT[content]
                         p->lex.lpar_beg = $lpar;
                         p->heredoc_indent = $indent;
                         p->heredoc_line_indent = -1;
-                        $$ = new_embexpr(p, statement_body($compstmt), &@$, &@state, &@string_dend);
+                        $$ = new_embexpr(p, &$compstmt->base, &@$, &@state, &@string_dend);
                     /*% ripper: string_embexpr!($:compstmt) %*/
                     }
                 ;
@@ -5914,7 +5913,7 @@ singleton_expr	: var_ref
                     {
                         p->ctxt.in_argdef = 1;
 
-                        $$ = new_paren(p, $3, &@$, &@1, &@rparen, false, false);
+                        $$ = new_paren(p, $3, &@$, &@1, &@rparen, false);
                     /*% ripper: paren!($:3) %*/
                     }
                 ;
@@ -10128,25 +10127,11 @@ newline_node(pm_node_t *node)
     return node;
 }
 
-static pm_location_t
-statement_location(const pm_node_t *node)
-{
-    switch (node->type) {
-      case PM_BEGIN_NODE:
-        return node_location((const pm_node_t *)((const pm_begin_node_t *)node)->statements);
-      case PM_PARENTHESES_NODE: {
-        const pm_node_t *body = ((const pm_parentheses_node_t *)node)->body;
-        return body && body->type == PM_STATEMENTS_NODE ? body->location : node->location;
-      }
-      default:
-        return node->location;
-    }
-}
-
 static void
 p3_statements_append(struct parse3_data *q, pm_statements_node_t *statements, pm_node_t *statement)
 {
     pm_node_list_open_append(&q->parser->node_chunks, &statements->body, statement);
+    statements->base.location = p3_join(statements->base.location, statement->location);
     if (PM_NODE_TYPE_P(statement, PM_PRE_EXECUTION_NODE)) {
         statements->base.flags |= PM_STATEMENTS_FLAGS_CONTAINS_PRE_EXECUTION;
     }
@@ -10167,9 +10152,6 @@ block_append(struct parser_params *p, pm_statements_node_t *statements, pm_node_
         statements->base.flags |= PM_STATEMENTS_FLAGS_LEADING_SEMICOLON;
     }
 
-    pm_location_t tail = statement_location(statement);
-    /* Keep the empty head's location when it preceded the first statement. */
-    statements->base.location = location_span(statements->base.location.start, PM_LOCATION_END(&tail));
     p3_statements_append(&p->prism, statements, statement);
     return statements;
 }
@@ -10243,7 +10225,7 @@ call_uni_op(struct parser_params *p, ID operator, pm_node_t *value, const YYLTYP
         pm_location_t lparen = optional_location(opening);
         pm_location_t rparen = optional_location(closing);
         pm_location_t parens = p3_join(lparen, rparen);
-        n->receiver = new_paren(p, NULL, &parens, &lparen, &rparen, false, false);
+        n->receiver = new_paren(p, NULL, &parens, &lparen, &rparen, false);
         n->base.flags = 0;
     }
     n->message_loc = *operator_loc;
@@ -12012,30 +11994,20 @@ assign_error(struct parser_params *p, const char *mesg, VALUE a)
 
 static pm_node_t *
 new_bodystmt(struct parser_params *p, pm_statements_node_t *body, pm_node_t *rescue_value, pm_statements_node_t *otherwise_value,
-             pm_node_t *ensure, YYLTYPE *location, const YYLTYPE *else_keyword)
+             pm_node_t *ensure, const YYLTYPE *location, const YYLTYPE *else_keyword)
 {
     struct parse3_data *q = &p->prism;
-    /* Preserve the statement span as the reduction location. */
     if (!rescue_value && !ensure) {
-        *location = body->base.location;
-        return statement_body(body);
+        return &body->base;
     }
     pm_location_t loc = *location;
     pm_begin_node_t *n = NEW_PM_NODE(begin, BEGIN, loc);
-    if (!ensure) {
-        pm_location_t head = body->base.location;
-        uint32_t end = otherwise_value ?
-            PM_LOCATION_END(&otherwise_value->base.location) :
-            PM_LOCATION_END(&loc);
-        *location = location_span(head.start, end);
-    }
-    n->statements = p3_statements(q, statement_body(body));
+    n->statements = p3_statements(q, &body->base);
     n->rescue_clause = (pm_rescue_node_t *)rescue_value;
     n->ensure_clause = (pm_ensure_node_t *)ensure;
     if (rescue_value && otherwise_value) {
-        pm_node_t *else_body = statement_body(otherwise_value);
-        pm_else_node_t *otherwise = NEW_PM_NODE(else, ELSE, else_body->location);
-        otherwise->statements = p3_statements(q, else_body);
+        pm_else_node_t *otherwise = NEW_PM_NODE(else, ELSE, otherwise_value->base.location);
+        otherwise->statements = p3_statements(q, &otherwise_value->base);
         otherwise->else_keyword_loc = optional_location(else_keyword);
         otherwise->base.location = p3_join(otherwise->else_keyword_loc, otherwise->base.location);
         n->else_clause = otherwise;
@@ -14677,27 +14649,6 @@ p3_conditional_end(pm_node_t *node, pm_location_t end)
     }
 }
 
-/* Restore the span of the child nodes after using the statement span. */
-static pm_node_t *
-statement_body(pm_statements_node_t *statements)
-{
-    pm_location_t loc = NULL_LOC;
-    for (size_t i = 0; i < statements->body.size; i++) {
-        loc = p3_join(loc, statements->body.nodes[i]->location);
-    }
-    statements->base.location = loc;
-    return &statements->base;
-}
-
-/* Publish the location of the child nodes and omit an empty body. */
-static pm_statements_node_t *
-finish_statement_body(pm_statements_node_t *statements)
-{
-    if (!statements || !statements->body.size) return NULL;
-    statement_body(statements);
-    return statements;
-}
-
 static void
 finish_interpolated_literal(struct parser_params *p, pm_node_t *node)
 {
@@ -14804,13 +14755,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
     }
     if (scope->in_parameter_default) resolve_local_depth(node, scope);
     switch (node->type) {
-      case PM_PARENTHESES_NODE: {
-        pm_parentheses_node_t *n = (pm_parentheses_node_t *)node;
-        if (n->body && n->body->type == PM_STATEMENTS_NODE) {
-            n->body = (pm_node_t *)finish_statement_body((pm_statements_node_t *)n->body);
-        }
-        break;
-      }
       default:
         break;
     }
@@ -14944,11 +14888,10 @@ new_vcall(struct parser_params *p, ID id, const YYLTYPE *location)
 }
 
 static pm_statements_node_t *
-p3_new_statements(struct parser_params *p, pm_node_t *statement, const YYLTYPE *location)
+p3_new_statements(struct parser_params *p, pm_node_t *statement)
 {
     struct parse3_data *q = &p->prism;
-    pm_location_t loc = statement ? statement_location(statement) : *location;
-    pm_statements_node_t *statements = NEW_PM_NODE(statements, STATEMENTS, loc);
+    pm_statements_node_t *statements = NEW_PM_NODE(statements, STATEMENTS, NULL_LOC);
     if (statement) {
         p3_statements_append(q, statements, statement);
     }
@@ -14956,12 +14899,11 @@ p3_new_statements(struct parser_params *p, pm_node_t *statement, const YYLTYPE *
 }
 
 static pm_node_t *
-p3_new_program(struct parser_params *p, pm_node_t *statements_value, const YYLTYPE *location)
+p3_new_program(struct parser_params *p, pm_statements_node_t *statements)
 {
     struct parse3_data *q = &p->prism;
-    pm_statements_node_t *stmts = (pm_statements_node_t *)statements_value;
-    pm_program_node_t *n = NEW_PM_NODE(program, PROGRAM, statements_value ? statements_value->location : (pm_location_t){0});
-    n->statements = stmts;
+    pm_program_node_t *n = NEW_PM_NODE(program, PROGRAM, statements ? statements->base.location : NULL_LOC);
+    n->statements = statements;
     scope_local_tbl(p, &n->base);
     return (pm_node_t *)n;
 }
@@ -15346,21 +15288,20 @@ set_args_parentheses(struct parser_params *p, pm_parameters_node_t *parameters, 
 }
 
 static pm_node_t *
-new_paren(struct parser_params *p, pm_node_t *body_value, const YYLTYPE *location, const YYLTYPE *opening,
-          const YYLTYPE *closing, bool argument_parentheses, bool trailing_semicolon)
+new_paren(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *opening,
+          const YYLTYPE *closing, bool trailing_semicolon)
 {
     struct parse3_data *q = &p->prism;
     pm_location_t loc = *location;
-    pm_node_t *body = body_value;
     pm_parentheses_node_t *n = NEW_PM_NODE(parentheses, PARENTHESES, loc);
     n->body = body;
     if (body && body->type == PM_STATEMENTS_NODE) {
         pm_statements_node_t *statements = (pm_statements_node_t *)body;
-        if (!argument_parentheses) body->location = loc;
         if (statements->body.size > 1 || trailing_semicolon ||
             (body->flags & PM_STATEMENTS_FLAGS_LEADING_SEMICOLON)) {
             n->base.flags |= PM_PARENTHESES_NODE_FLAGS_MULTIPLE_STATEMENTS;
         }
+        if (!statements->body.size) n->body = NULL;
     }
     n->opening_loc = *opening;
     n->closing_loc = *closing;
@@ -16145,7 +16086,7 @@ new_ensure(struct parser_params *p, pm_statements_node_t *body, const YYLTYPE *k
 {
     struct parse3_data *q = &p->prism;
     pm_ensure_node_t *n = NEW_PM_NODE(ensure, ENSURE, *keyword);
-    n->statements = p3_statements(q, statement_body(body));
+    n->statements = p3_statements(q, &body->base);
     n->ensure_keyword_loc = *keyword;
     return (pm_node_t *)n;
 }
