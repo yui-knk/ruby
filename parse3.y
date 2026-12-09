@@ -208,7 +208,7 @@ static pm_node_t *new_block_local(struct parser_params *p, ID id, const YYLTYPE 
 static pm_node_t *new_label(struct parser_params *p, ID id, const YYLTYPE *location);
 static pm_node_t *new_pinned_variable(struct parser_params *p, ID id, const YYLTYPE *location, const YYLTYPE *operator, const YYLTYPE *name_location);
 static pm_node_t *new_vcall(struct parser_params *p, ID id, const YYLTYPE *location);
-static pm_statements_node_t *p3_new_statements(struct parser_params *p, const YYLTYPE *location);
+static pm_statements_node_t *p3_new_statements(struct parser_params *p, pm_node_t *statement, const YYLTYPE *location);
 static pm_node_t *statement_body(pm_statements_node_t *statements);
 static pm_node_t *p3_new_program(struct parser_params *p, pm_node_t *statements_value, const YYLTYPE *location);
 static pm_node_t *new_block_pass(struct parser_params *p, pm_node_t *expression, const YYLTYPE *operator, const YYLTYPE *location);
@@ -1157,7 +1157,7 @@ static pm_node_t *void_stmts(struct parser_params *p, pm_node_t *node);
 static void block_dup_check(struct parser_params *p, pm_node_t *call, pm_block_node_t *block);
 
 static pm_node_t *newline_node(pm_node_t *node);
-static pm_statements_node_t *block_append(struct parser_params *p, pm_statements_node_t *statements, pm_node_t *statement, bool first, bool preceding_semicolon);
+static pm_statements_node_t *block_append(struct parser_params *p, pm_statements_node_t *statements, pm_node_t *statement, bool preceding_semicolon);
 static pm_node_t *literal_concat(struct parser_params *p, pm_node_t *left, pm_node_t *right, const YYLTYPE *location);
 
 static pm_node_t *call_bin_op(struct parser_params *p, pm_node_t *recv, ID id, pm_node_t *arg1, const YYLTYPE *op_loc, const YYLTYPE *loc);
@@ -2629,17 +2629,17 @@ program		:  {
 
 top_stmts	: none
                     {
-                        $$ = p3_new_statements(p, &@$);
+                        $$ = p3_new_statements(p, 0, &@$);
                     /*% ripper: stmts_add!(stmts_new!, void_stmt!) %*/
                     }
                 | top_stmt
                     {
-                        $$ = block_append(p, p3_new_statements(p, &@$), newline_node($1), true, false);
+                        $$ = p3_new_statements(p, newline_node($1), &@$);
                     /*% ripper: stmts_add!(stmts_new!, $:1) %*/
                     }
                 | top_stmts terms top_stmt
                     {
-                        $$ = block_append(p, $1, newline_node($3), false, $2);
+                        $$ = block_append(p, $1, newline_node($3), $2);
                     /*% ripper: stmts_add!($:1, $:3) %*/
                     }
                 ;
@@ -2700,17 +2700,17 @@ bodystmt	: compstmt(stmts)[body]
 
 stmts		: none
                     {
-                        $$ = p3_new_statements(p, &@$);
+                        $$ = p3_new_statements(p, 0, &@$);
                     /*% ripper: stmts_add!(stmts_new!, void_stmt!) %*/
                     }
                 | stmt_or_begin
                     {
-                        $$ = block_append(p, p3_new_statements(p, &@$), newline_node($1), true, false);
+                        $$ = p3_new_statements(p, newline_node($1), &@$);
                     /*% ripper: stmts_add!(stmts_new!, $:1) %*/
                     }
                 | stmts terms stmt_or_begin
                     {
-                        $$ = block_append(p, $1, newline_node($3), false, $2);
+                        $$ = block_append(p, $1, newline_node($3), $2);
                     /*% ripper: stmts_add!($:1, $:3) %*/
                     }
                 ;
@@ -10144,31 +10144,34 @@ statement_location(const pm_node_t *node)
     }
 }
 
-static pm_statements_node_t *
-block_append(struct parser_params *p, pm_statements_node_t *statements, pm_node_t *statement, bool first,
-             bool preceding_semicolon)
+static void
+p3_statements_append(struct parse3_data *q, pm_statements_node_t *statements, pm_node_t *statement)
 {
-    struct parse3_data *q = &p->prism;
-    pm_node_t *child = statement;
-    if (child) {
-        if (statements->body.size) {
-            pm_node_type_t type = pm_node_list_open_last(&statements->body)->type;
-            if (type == PM_RETURN_NODE || type == PM_BREAK_NODE || type == PM_NEXT_NODE || type == PM_REDO_NODE || type == PM_RETRY_NODE) {
-                rb_warning0L(parse3_node_line(p, child), "statement not reached");
-            }
-        }
-        if (!statements->body.size && preceding_semicolon) {
-            statements->base.flags |= PM_STATEMENTS_FLAGS_LEADING_SEMICOLON;
-        }
-        pm_location_t tail = statement_location(child);
-        /* Keep the empty head's location when it preceded the first statement. */
-        statements->base.location = first ? tail :
-            location_span(statements->base.location.start, PM_LOCATION_END(&tail));
-        pm_node_list_open_append(&q->parser->node_chunks, &statements->body, child);
-        if (PM_NODE_TYPE_P(child, PM_PRE_EXECUTION_NODE)) {
-            statements->base.flags |= PM_STATEMENTS_FLAGS_CONTAINS_PRE_EXECUTION;
+    pm_node_list_open_append(&q->parser->node_chunks, &statements->body, statement);
+    if (PM_NODE_TYPE_P(statement, PM_PRE_EXECUTION_NODE)) {
+        statements->base.flags |= PM_STATEMENTS_FLAGS_CONTAINS_PRE_EXECUTION;
+    }
+}
+
+static pm_statements_node_t *
+block_append(struct parser_params *p, pm_statements_node_t *statements, pm_node_t *statement, bool preceding_semicolon)
+{
+    if (!statement) return statements;
+
+    if (statements->body.size) {
+        pm_node_type_t type = pm_node_list_open_last(&statements->body)->type;
+        if (type == PM_RETURN_NODE || type == PM_BREAK_NODE || type == PM_NEXT_NODE || type == PM_REDO_NODE || type == PM_RETRY_NODE) {
+            rb_warning0L(parse3_node_line(p, statement), "statement not reached");
         }
     }
+    else if (preceding_semicolon) {
+        statements->base.flags |= PM_STATEMENTS_FLAGS_LEADING_SEMICOLON;
+    }
+
+    pm_location_t tail = statement_location(statement);
+    /* Keep the empty head's location when it preceded the first statement. */
+    statements->base.location = location_span(statements->base.location.start, PM_LOCATION_END(&tail));
+    p3_statements_append(&p->prism, statements, statement);
     return statements;
 }
 
@@ -14963,10 +14966,15 @@ new_vcall(struct parser_params *p, ID id, const YYLTYPE *location)
 }
 
 static pm_statements_node_t *
-p3_new_statements(struct parser_params *p, const YYLTYPE *location)
+p3_new_statements(struct parser_params *p, pm_node_t *statement, const YYLTYPE *location)
 {
     struct parse3_data *q = &p->prism;
-    return NEW_PM_NODE(statements, STATEMENTS, *location);
+    pm_location_t loc = statement ? statement_location(statement) : *location;
+    pm_statements_node_t *statements = NEW_PM_NODE(statements, STATEMENTS, loc);
+    if (statement) {
+        p3_statements_append(q, statements, statement);
+    }
+    return statements;
 }
 
 static pm_node_t *
