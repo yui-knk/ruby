@@ -159,7 +159,7 @@ enum cond_type {
     COND_IN_FF
 };
 
-static pm_constant_id_t p3_setter_name(struct parse3_data *q, const pm_constant_t *name);
+static pm_constant_id_t p3_setter_name(struct parse3_data *q, pm_constant_id_t id);
 static pm_node_t *p3_alloc(struct parse3_data *q, pm_node_type_t type, size_t size, pm_location_t loc);
 static pm_location_t node_location(const pm_node_t *node);
 static pm_location_t p3_join(pm_location_t left, pm_location_t right);
@@ -11963,8 +11963,7 @@ new_attr_op_assign(struct parser_params *p, pm_node_t *lhs,
         flags |= PM_CALL_NODE_FLAGS_SAFE_NAVIGATION;
     }
     pm_constant_id_t binary = p3_name(q, op);
-    const pm_constant_t *c = pm_parser_constant_at(q->parser, pm_constant_id_index(read_name));
-    pm_constant_id_t setter = p3_setter_name(q, c);
+    pm_constant_id_t setter = p3_setter_name(q, read_name);
     if (op == tANDOP) {
         return &new_call_and_write(p, lhs, flags, read_name, setter, rhs, loc, call_operator_loc, message_loc, binary_operator_loc)->base;
     }
@@ -12961,11 +12960,19 @@ p3_token_new(struct parse3_data *q, const char *bytes, size_t length, rb_encodin
 }
 
 static pm_constant_id_t
-p3_setter_name(struct parse3_data *q, const pm_constant_t *name)
+p3_setter_name(struct parse3_data *q, pm_constant_id_t id)
 {
+    if (!id) return 0;
+
+    const pm_constant_t *name = pm_parser_constant_at(q->parser, pm_constant_id_index(id));
+    const uint8_t *start = pm_constant_start(name);
     size_t length = pm_constant_length(name);
+    if (!length || start[length - 1] == '=') {
+        return id;
+    }
+
     uint8_t *bytes = pm_arena_alloc(q->arena, length + 1, 1);
-    memcpy(bytes, pm_constant_start(name), length);
+    memcpy(bytes, start, length);
     bytes[length] = '=';
     return pm_parser_constant_insert(q->parser, bytes, length + 1);
 }
@@ -13400,9 +13407,8 @@ p3_write(struct parse3_data *q, pm_node_t *target, pm_node_t *value, pm_location
       case PM_CALL_TARGET_NODE: {
         pm_call_target_node_t *t = (pm_call_target_node_t *)target;
         pm_call_node_t *n = NEW_PM_NODE(call, CALL, loc);
-        const pm_constant_t *name = pm_parser_constant_at(q->parser, pm_constant_id_index(t->name));
         n->receiver = t->receiver;
-        n->name = p3_setter_name(q, name);
+        n->name = t->name;
         n->message_loc = t->message_loc;
         n->call_operator_loc = t->call_operator_loc;
         n->base.flags = PM_CALL_NODE_FLAGS_ATTRIBUTE_WRITE | t->base.flags;
@@ -14834,15 +14840,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         }
         break;
       }
-      case PM_CALL_TARGET_NODE: {
-        pm_call_target_node_t *n = (pm_call_target_node_t *)node;
-        const pm_constant_t *name = pm_parser_constant_at(q->parser, pm_constant_id_index(n->name));
-        size_t length = pm_constant_length(name);
-        if (length && pm_constant_start(name)[length - 1] != '=') {
-            n->name = p3_setter_name(q, name);
-        }
-        break;
-      }
       case PM_PARENTHESES_NODE: {
         pm_parentheses_node_t *n = (pm_parentheses_node_t *)node;
         if (n->body && n->body->type == PM_STATEMENTS_NODE) {
@@ -15088,7 +15085,7 @@ new_const_ref(struct parser_params *p, enum p3_const_ref_kind kind, pm_node_t *p
     if (target && !rb_is_const_id(name)) {
         pm_call_target_node_t *call = NEW_PM_NODE(call_target, CALL_TARGET, n->base.location);
         call->receiver = n->parent;
-        call->name = n->name;
+        call->name = p3_setter_name(q, n->name);
         call->message_loc = n->name_loc;
         call->call_operator_loc = n->delimiter_loc;
         if (call->receiver && call->receiver->type == PM_SELF_NODE) {
@@ -15136,7 +15133,7 @@ new_field(struct parser_params *p, pm_node_t *receiver_value, ID operator, ID na
     pm_location_t loc = *location;
     pm_call_target_node_t *n = NEW_PM_NODE(call_target, CALL_TARGET, loc);
     n->receiver = receiver_value;
-    n->name = p3_name(q, name_value);
+    n->name = p3_setter_name(q, p3_name(q, name_value));
     n->message_loc = *name_location;
     n->call_operator_loc = *operator_location;
     if (n->receiver && n->receiver->type == PM_SELF_NODE) {
