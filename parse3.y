@@ -79,6 +79,7 @@
 #include "prism_compile.h"
 #include "prism/internal/options.h"
 #include "prism/internal/source.h"
+#include "prism/internal/stringy.h"
 #include "prism/internal/arena.h"
 #include "prism/internal/integer.h"
 #include "prism/internal/regexp.h"
@@ -14777,7 +14778,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
     pm_node_t *node = (pm_node_t *)raw;
     struct p3_scope *scope = opaque;
     struct parser_params *p = scope->parser;
-    struct parse3_data *q = &p->prism;
     pm_constant_id_list_t *locals = p3_scope_locals(node);
     if (locals) {
         bool block = node->type == PM_BLOCK_NODE || node->type == PM_LAMBDA_NODE;
@@ -14803,26 +14803,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
             node->flags & PM_SYMBOL_FLAGS_FORCED_BINARY_ENCODING ? rb_ascii8bit_encoding() : p->enc;
         if (rb_enc_str_coderange(rb_enc_str_new((const char *)bytes, length, encoding)) == ENC_CODERANGE_BROKEN) {
             parse3_error_at(p, node->location, "invalid symbol in encoding");
-        }
-        bool ascii = true;
-        for (size_t i = 0; i < length; i++) {
-            if (bytes[i] >= 0x80) { ascii = false; break; }
-        }
-        bool empty_dynamic = false;
-        if (length == 0 && symbol->opening_loc.length) {
-            uint32_t opening_end = symbol->opening_loc.start + symbol->opening_loc.length;
-            pm_location_t closing = symbol->closing_loc;
-            const char *source = RSTRING_PTR(q->source);
-            if (closing.length == 2 && source[closing.start + 1] == ':') {
-                empty_dynamic = opening_end == closing.start;
-            }
-            else {
-                empty_dynamic = source[opening_end - 1] == '"';
-            }
-        }
-        if (ascii && !empty_dynamic) {
-            node->flags &= ~(PM_SYMBOL_FLAGS_FORCED_UTF8_ENCODING | PM_SYMBOL_FLAGS_FORCED_BINARY_ENCODING);
-            node->flags |= PM_SYMBOL_FLAGS_FORCED_US_ASCII_ENCODING;
         }
         break;
       }
@@ -14904,6 +14884,29 @@ new_block_local(struct parser_params *p, ID id, const YYLTYPE *location)
     return &node->base;
 }
 
+static void
+p3_symbol_encoding_flags(struct parser_params *p, pm_symbol_node_t *symbol, bool ascii)
+{
+    if (!ascii) return;
+
+    bool empty_dynamic = false;
+    if (pm_string_length(&symbol->unescaped) == 0 && symbol->opening_loc.length) {
+        uint32_t opening_end = symbol->opening_loc.start + symbol->opening_loc.length;
+        pm_location_t closing = symbol->closing_loc;
+        const char *source = RSTRING_PTR(p->prism.source);
+        if (closing.length == 2 && source[closing.start + 1] == ':') {
+            empty_dynamic = opening_end == closing.start;
+        }
+        else {
+            empty_dynamic = source[opening_end - 1] == '"';
+        }
+    }
+    if (!empty_dynamic) {
+        symbol->base.flags &= ~(PM_SYMBOL_FLAGS_FORCED_UTF8_ENCODING | PM_SYMBOL_FLAGS_FORCED_BINARY_ENCODING);
+        symbol->base.flags |= PM_SYMBOL_FLAGS_FORCED_US_ASCII_ENCODING;
+    }
+}
+
 static pm_node_t *
 new_label(struct parser_params *p, ID id, const YYLTYPE *location)
 {
@@ -14915,6 +14918,7 @@ new_label(struct parser_params *p, ID id, const YYLTYPE *location)
     pm_string_init(&node->unescaped, pm_arena_memdup(q->arena, name, length, 1), length);
     node->content_loc = (pm_location_t){loc.start, loc.length - 1};
     node->closing_loc = (pm_location_t){loc.start + loc.length - 1, 1};
+    p3_symbol_encoding_flags(p, node, pm_string_ascii_only_p(&node->unescaped));
     return &node->base;
 }
 
@@ -15548,11 +15552,13 @@ new_string_literal_with_locations(struct parser_params *p, enum p3_string_litera
     else if (result->type == PM_STRING_NODE) {
         p3_literal_string_flags(p, result);
     }
-    else if (result->type == PM_SYMBOL_NODE) {
-        result->flags |= PM_NODE_FLAG_STATIC_LITERAL;
-    }
     if (opening.length && closing.length) {
         result->location = heredoc ? opening : p3_join(opening, closing);
+    }
+    if (result->type == PM_SYMBOL_NODE) {
+        pm_symbol_node_t *symbol = (pm_symbol_node_t *)result;
+        result->flags |= PM_NODE_FLAG_STATIC_LITERAL;
+        p3_symbol_encoding_flags(p, symbol, pm_string_ascii_only_p(&symbol->unescaped));
     }
     if (result->type == PM_REGULAR_EXPRESSION_NODE ||
         result->type == PM_INTERPOLATED_REGULAR_EXPRESSION_NODE) {
@@ -15613,6 +15619,7 @@ new_symbol(struct parser_params *p, ID name_value, const YYLTYPE *location, cons
     pm_string_init(&n->unescaped, pm_arena_memdup(q->arena, name, length, 1), length);
     n->content_loc = *name_location;
     n->opening_loc = optional_location(opening);
+    p3_symbol_encoding_flags(p, n, pm_string_ascii_only_p(&n->unescaped));
     return &n->base;
 }
 
@@ -15654,14 +15661,9 @@ p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, pm_arr
             word = parts->parts.nodes[0];
         }
     }
+    bool ascii = false;
     if (word->type == PM_STRING_NODE) {
-        pm_string_t *string = &((pm_string_node_t *)word)->unescaped;
-        bool ascii = true;
-        for (size_t i = 0; i < pm_string_length(string); i++)
-            if (pm_string_source(string)[i] >= 128) {
-                ascii = false;
-                break;
-            }
+        ascii = pm_string_ascii_only_p(&((pm_string_node_t *)word)->unescaped);
         if (ascii) {
             word->flags &=
                 ~(PM_STRING_FLAGS_FORCED_UTF8_ENCODING | PM_STRING_FLAGS_FORCED_BINARY_ENCODING);
@@ -15671,6 +15673,7 @@ p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, pm_arr
         if (word->type == PM_STRING_NODE) {
             word->type = PM_SYMBOL_NODE;
             word->flags |= PM_NODE_FLAG_STATIC_LITERAL;
+            p3_symbol_encoding_flags(p, (pm_symbol_node_t *)word, ascii);
         }
         else if (word->type == PM_INTERPOLATED_STRING_NODE) {
             word->type = PM_INTERPOLATED_SYMBOL_NODE;
