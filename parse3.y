@@ -252,7 +252,7 @@ enum p3_dot2_kind { P3_DOT2, P3_DOT3 };
 static pm_node_t *new_range(struct parser_params *p, enum p3_dot2_kind kind, pm_node_t *left, pm_node_t *right, const YYLTYPE *location, const YYLTYPE *operator);
 static void set_args_parentheses(struct parser_params *p, pm_parameters_node_t *parameters, const YYLTYPE *opening, const YYLTYPE *closing);
 static pm_node_t *new_paren(struct parser_params *p, pm_node_t *body, const YYLTYPE *location, const YYLTYPE *opening, const YYLTYPE *closing, bool trailing_semicolon);
-static void finish_interpolated_literal(struct parser_params *p, pm_node_t *node);
+static void finish_interpolated_literal(struct parser_params *p, pm_node_t *node, bool concatenated);
 static pm_node_t *new_string_content(struct parser_params *p, const YYLTYPE *location);
 static pm_node_t *string_append(struct parser_params *p, pm_node_t *string, pm_node_t *part_value, const YYLTYPE *location);
 
@@ -5228,7 +5228,7 @@ strings		: string
                     {
                         $$ = $1;
                         if ($$ && $$->type == PM_INTERPOLATED_STRING_NODE) {
-                            finish_interpolated_literal(p, $$);
+                            finish_interpolated_literal(p, $$, false);
                         }
                     /*% ripper: $:1 %*/
                     }
@@ -10101,14 +10101,17 @@ block_append(struct parser_params *p, pm_statements_node_t *statements, pm_node_
     return statements;
 }
 
-static pm_visit_result_t
-freeze_concatenated_string(const pm_node_t *raw, void *opaque)
+static void
+append_concatenated_string(struct parser_params *p, pm_node_list_t *parts, pm_node_t *part)
 {
-    pm_node_t *node = (pm_node_t *)raw;
-    if (node->type == PM_STRING_NODE) {
-        node->flags = (node->flags | PM_STRING_FLAGS_FROZEN) & ~PM_STRING_FLAGS_MUTABLE;
+    if (!part) return;
+    if (part->type == PM_STRING_NODE) {
+        part->flags = (part->flags | PM_STRING_FLAGS_FROZEN) & ~PM_STRING_FLAGS_MUTABLE;
     }
-    return node->type == PM_INTERPOLATED_STRING_NODE ? PM_VISIT_DESCEND : PM_VISIT_SKIP;
+    else if (part->type == PM_INTERPOLATED_STRING_NODE) {
+        finish_interpolated_literal(p, part, true);
+    }
+    pm_node_list_append(p->prism.arena, parts, part);
 }
 
 /* concat two string literals */
@@ -10121,17 +10124,14 @@ literal_concat(struct parser_params *p, pm_node_t *left, pm_node_t *right, const
     if (left && left->type == PM_INTERPOLATED_STRING_NODE &&
         !((pm_interpolated_string_node_t *)left)->opening_loc.length &&
         !((pm_interpolated_string_node_t *)left)->closing_loc.length) {
-        pm_node_list_t *parts = &((pm_interpolated_string_node_t *)left)->parts;
-        for (uint32_t i = 0; i < parts->size; i++)
-            pm_node_list_append(q->arena, &n->parts, parts->nodes[i]);
+        pm_interpolated_string_node_t *previous = (pm_interpolated_string_node_t *)left;
+        n->parts = previous->parts;
+        previous->parts = (pm_node_list_t){0};
     }
-    else if (left) {
-        pm_node_list_append(q->arena, &n->parts, left);
+    else {
+        append_concatenated_string(p, &n->parts, left);
     }
-    if (right) {
-        pm_node_list_append(q->arena, &n->parts, right);
-    }
-    pm_visit_child_nodes(&n->base, freeze_concatenated_string, NULL);
+    append_concatenated_string(p, &n->parts, right);
     return (pm_node_t *)n;
 }
 
@@ -14434,7 +14434,7 @@ p3_conditional_end(pm_node_t *node, pm_location_t end)
 }
 
 static void
-finish_interpolated_literal(struct parser_params *p, pm_node_t *node)
+finish_interpolated_literal(struct parser_params *p, pm_node_t *node, bool concatenated)
 {
     struct parse3_data *q = &p->prism;
     pm_interpolated_string_node_t *n = (pm_interpolated_string_node_t *)node;
@@ -14458,7 +14458,7 @@ finish_interpolated_literal(struct parser_params *p, pm_node_t *node)
     for (uint32_t i = 0; i < n->parts.size; i++) {
         pm_node_t *part = n->parts.nodes[i];
         if (part->type == PM_STRING_NODE) {
-            if (!(part->flags & PM_STRING_FLAGS_FROZEN)) {
+            if (!concatenated && !(part->flags & PM_STRING_FLAGS_FROZEN)) {
                 literal = false;
             }
             part->flags |= PM_NODE_FLAG_STATIC_LITERAL | PM_STRING_FLAGS_FROZEN;
@@ -14467,10 +14467,6 @@ finish_interpolated_literal(struct parser_params *p, pm_node_t *node)
             }
         }
         else if (part->type == PM_INTERPOLATED_STRING_NODE) {
-            if (node->type == PM_INTERPOLATED_STRING_NODE) {
-                /* Concatenation leaves literal parts to finish. Embedded expressions are already reduced. */
-                finish_interpolated_literal(p, part);
-            }
             if (!(part->flags & PM_NODE_FLAG_STATIC_LITERAL)) {
                 literal = false;
                 flags = 0;
@@ -15279,7 +15275,7 @@ new_string_literal_with_locations(struct parser_params *p, enum p3_string_litera
     if (result->type == PM_INTERPOLATED_REGULAR_EXPRESSION_NODE ||
         result->type == PM_INTERPOLATED_X_STRING_NODE ||
         result->type == PM_INTERPOLATED_SYMBOL_NODE) {
-        finish_interpolated_literal(p, result);
+        finish_interpolated_literal(p, result, false);
     }
     return (pm_node_t *)result;
 }
@@ -15378,11 +15374,11 @@ p3_word_list_append(struct parser_params *p, enum p3_words_add_kind kind, pm_arr
         }
         else if (word->type == PM_INTERPOLATED_STRING_NODE) {
             word->type = PM_INTERPOLATED_SYMBOL_NODE;
-            finish_interpolated_literal(p, word);
+            finish_interpolated_literal(p, word, false);
         }
     }
     else if (word->type == PM_INTERPOLATED_STRING_NODE) {
-        finish_interpolated_literal(p, word);
+        finish_interpolated_literal(p, word, false);
     }
     struct parse3_data *q = &p->prism;
     if (!words) words = NEW_PM_NODE(array, ARRAY, *location);
