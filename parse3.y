@@ -1058,7 +1058,9 @@ set_begin_end(pm_begin_node_t *begin, pm_location_t end)
 {
     begin->end_keyword_loc = end;
     if (begin->ensure_clause) {
-        begin->ensure_clause->end_keyword_loc = end;
+        pm_ensure_node_t *ensure = begin->ensure_clause;
+        ensure->end_keyword_loc = end;
+        ensure->base.location = p3_join(ensure->ensure_keyword_loc, end);
     }
     if (begin->else_clause) {
         pm_location_t else_end = begin->ensure_clause ? begin->ensure_clause->ensure_keyword_loc : end;
@@ -14804,11 +14806,6 @@ p3_finalize(const pm_node_t *raw, void *opaque)
         }
         break;
       }
-      case PM_ENSURE_NODE: {
-        pm_ensure_node_t *n = (pm_ensure_node_t *)node;
-        node->location = p3_join(n->ensure_keyword_loc, n->end_keyword_loc);
-        break;
-      }
       case PM_SYMBOL_NODE: {
         pm_symbol_node_t *symbol = (pm_symbol_node_t *)node;
         const uint8_t *bytes = pm_string_source(&symbol->unescaped);
@@ -16152,8 +16149,7 @@ static pm_node_t *
 new_ensure(struct parser_params *p, pm_statements_node_t *body, const YYLTYPE *keyword)
 {
     struct parse3_data *q = &p->prism;
-    /* Keep the body span until the public tree is finalized. */
-    pm_ensure_node_t *n = NEW_PM_NODE(ensure, ENSURE, body->base.location);
+    pm_ensure_node_t *n = NEW_PM_NODE(ensure, ENSURE, *keyword);
     n->statements = p3_statements(q, statement_body(body));
     n->ensure_keyword_loc = *keyword;
     return (pm_node_t *)n;
